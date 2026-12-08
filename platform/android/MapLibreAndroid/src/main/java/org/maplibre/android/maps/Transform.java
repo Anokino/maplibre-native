@@ -113,7 +113,7 @@ public class Transform implements MapView.OnCameraDidChangeListener {
       cancelTransitions();
       cameraChangeDispatcher.onCameraMoveStarted(OnCameraMoveStartedListener.REASON_API_ANIMATION);
       nativeMap.jumpTo(cameraPosition.target, cameraPosition.zoom, cameraPosition.tilt, cameraPosition.bearing,
-        cameraPosition.padding);
+        cameraPosition.padding, cameraPosition.roll, cameraPosition.fov, cameraPosition.centerAltitude);
       invalidateCameraPosition();
       cameraChangeDispatcher.onCameraIdle();
       handler.post(new Runnable() {
@@ -143,7 +143,8 @@ public class Transform implements MapView.OnCameraDidChangeListener {
       }
       mapView.addOnCameraDidChangeListener(this);
       nativeMap.easeTo(cameraPosition.target, cameraPosition.zoom, cameraPosition.bearing, cameraPosition.tilt,
-        cameraPosition.padding, durationMs, easingInterpolator);
+        cameraPosition.padding, durationMs, easingInterpolator, cameraPosition.roll, cameraPosition.fov,
+        cameraPosition.centerAltitude);
     } else if (callback != null) {
       callback.onFinish();
     }
@@ -165,7 +166,8 @@ public class Transform implements MapView.OnCameraDidChangeListener {
       }
       mapView.addOnCameraDidChangeListener(this);
       nativeMap.flyTo(cameraPosition.target, cameraPosition.zoom, cameraPosition.bearing,
-        cameraPosition.tilt, cameraPosition.padding, durationMs);
+        cameraPosition.tilt, cameraPosition.padding, durationMs, cameraPosition.roll, cameraPosition.fov,
+        cameraPosition.centerAltitude);
     } else if (callback != null) {
       callback.onFinish();
     }

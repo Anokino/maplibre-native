@@ -5,6 +5,7 @@
 ### 🐞 Bug fixes
 
 - Redraw `TextureView` maps when their window becomes visible, fixing an idle map in a dialog staying blank after returning from the background.
+- `moveCamera`, `easeCamera` and `animateCamera` apply the `fov`, `roll` and `centerAltitude` of a `CameraPosition`. Before, `CameraPosition.Builder.build()` dropped them and the camera calls never passed them to the core, so `cameraPosition.fov` kept its old value ([#4910](https://github.com/maplibre/maplibre-native/issues/4910)).
 
 ## 13.8.0
 

@@ -99,7 +99,10 @@ public:
                 jni::jdouble,
                 jni::jdouble,
                 jni::jdouble,
-                const jni::Array<jni::jdouble>&);
+                const jni::Array<jni::jdouble>&,
+                jni::jdouble,
+                jni::jdouble,
+                jni::jdouble);
 
     void easeTo(jni::JNIEnv&,
                 jni::jdouble,
@@ -109,7 +112,10 @@ public:
                 jni::jdouble,
                 jni::jdouble,
                 const jni::Array<jni::jdouble>&,
-                jni::jboolean);
+                jni::jboolean,
+                jni::jdouble,
+                jni::jdouble,
+                jni::jdouble);
 
     void flyTo(jni::JNIEnv&,
                jni::jdouble,
@@ -118,7 +124,10 @@ public:
                jni::jlong,
                jni::jdouble,
                jni::jdouble,
-               const jni::Array<jni::jdouble>&);
+               const jni::Array<jni::jdouble>&,
+               jni::jdouble,
+               jni::jdouble,
+               jni::jdouble);
 
     jni::Local<jni::Object<LatLng>> getLatLng(JNIEnv&);
 
