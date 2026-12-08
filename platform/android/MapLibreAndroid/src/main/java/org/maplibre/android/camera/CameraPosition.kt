@@ -456,7 +456,8 @@ class CameraPosition
          * @return CameraPosition
          */
         fun build(): CameraPosition {
-            return CameraPosition(target, zoom, tilt, bearing, padding)
+            // -1 means "not set" for centerAltitude, roll and fov too: the camera keeps its current value.
+            return CameraPosition(target, centerAltitude, zoom, tilt, bearing, roll, fov, padding)
         }
     }
 

@@ -32,9 +32,9 @@ class TransformTest : BaseTest() {
         every { nativeMapView.isDestroyed } returns false
         every { nativeMapView.cameraPosition } returns CameraPosition.DEFAULT
         every { nativeMapView.cancelTransitions() } answers {}
-        every { nativeMapView.jumpTo(any(), any(), any(), any(), any()) } answers {}
-        every { nativeMapView.easeTo(any(), any(), any(), any(), any(), any(), any()) } answers {}
-        every { nativeMapView.flyTo(any(), any(), any(), any(), any(), any()) } answers {}
+        every { nativeMapView.jumpTo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {}
+        every { nativeMapView.easeTo(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {}
+        every { nativeMapView.flyTo(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {}
         every { nativeMapView.minZoom = any() } answers {}
         every { nativeMapView.maxZoom = any() } answers {}
         every { nativeMapView.minPitch = any() } answers {}
@@ -59,8 +59,49 @@ class TransformTest : BaseTest() {
 
         mainLooper.idle()
         verify { cameraChangeDispatcher.onCameraMove() }
-        verify { nativeMapView.jumpTo(target, -1.0, -1.0, -1.0, null) }
+        verify { nativeMapView.jumpTo(target, -1.0, -1.0, -1.0, null, -1.0, -1.0, -1.0) }
         verify { callback.onFinish() }
+    }
+
+    @Test
+    fun testMoveCameraWithRollFovAndCenterAltitude() {
+        val maplibreMap = mockk<MapLibreMap>()
+        every { maplibreMap.cameraPosition } answers { CameraPosition.DEFAULT }
+
+        val target = LatLng(1.0, 2.0)
+        val expected = CameraPosition.Builder().target(target).roll(5.0).fov(60.0).centerAltitude(120.0).build()
+        val update = CameraUpdateFactory.newCameraPosition(expected)
+
+        transform.moveCamera(maplibreMap, update, null)
+
+        mainLooper.idle()
+        verify { nativeMapView.jumpTo(target, -1.0, -1.0, -1.0, null, 5.0, 60.0, 120.0) }
+    }
+
+    @Test
+    fun testEaseAndAnimateCameraWithFov() {
+        val maplibreMap = mockk<MapLibreMap>()
+        every { maplibreMap.cameraPosition } answers { CameraPosition.DEFAULT }
+        every { mapView.addOnCameraDidChangeListener(any()) } answers {}
+
+        val target = LatLng(1.0, 2.0)
+        val eased = CameraPosition.Builder().target(target).fov(50.0).build()
+        transform.easeCamera(maplibreMap, CameraUpdateFactory.newCameraPosition(eased), 100, false, null)
+        verify { nativeMapView.easeTo(target, -1.0, -1.0, -1.0, null, 100, false, -1.0, 50.0, -1.0) }
+
+        val flown = CameraPosition.Builder().target(LatLng(3.0, 4.0)).fov(70.0).build()
+        transform.animateCamera(maplibreMap, CameraUpdateFactory.newCameraPosition(flown), 100, null)
+        verify { nativeMapView.flyTo(LatLng(3.0, 4.0), -1.0, -1.0, -1.0, null, 100, -1.0, 70.0, -1.0) }
+    }
+
+    @Test
+    fun testBuilderKeepsRollFovAndCenterAltitude() {
+        val built = CameraPosition.Builder().target(LatLng(1.0, 2.0)).roll(5.0).fov(60.0).centerAltitude(120.0).build()
+        org.junit.Assert.assertEquals(5.0, built.roll, 0.0)
+        org.junit.Assert.assertEquals(60.0, built.fov, 0.0)
+        org.junit.Assert.assertEquals(120.0, built.centerAltitude, 0.0)
+        val copy = CameraPosition.Builder(built).build()
+        org.junit.Assert.assertEquals(built, copy)
     }
 
     @Test
@@ -77,7 +118,7 @@ class TransformTest : BaseTest() {
         transform.moveCamera(maplibreMap, update, null) // Initialize camera position
         transform.moveCamera(maplibreMap, update, callback)
 
-        verify(exactly = 1, verifyBlock = { nativeMapView.jumpTo(any(), any(), any(), any(), any()) })
+        verify(exactly = 1, verifyBlock = { nativeMapView.jumpTo(any(), any(), any(), any(), any(), any(), any(), any()) })
         verify { callback.onFinish() }
     }
 
@@ -99,7 +140,7 @@ class TransformTest : BaseTest() {
         transform.easeCamera(maplibreMap, update, 100, false, callback)
 
         mainLooper.idle()
-        verify { nativeMapView.easeTo(target, -1.0, -1.0, -1.0, null, 100, false) }
+        verify { nativeMapView.easeTo(target, -1.0, -1.0, -1.0, null, 100, false, -1.0, -1.0, -1.0) }
         verify { callback.onFinish() }
     }
 
@@ -117,7 +158,7 @@ class TransformTest : BaseTest() {
 
         transform.easeCamera(maplibreMap, update, 100, false, callback)
 
-        verify(exactly = 0, verifyBlock = { nativeMapView.easeTo(any(), any(), any(), any(), any(), any(), any()) })
+        verify(exactly = 0, verifyBlock = { nativeMapView.easeTo(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) })
         verify { callback.onFinish() }
     }
 
@@ -139,7 +180,7 @@ class TransformTest : BaseTest() {
         transform.animateCamera(maplibreMap, update, 100, callback)
 
         mainLooper.idle()
-        verify { nativeMapView.flyTo(target, -1.0, -1.0, -1.0, null, 100) }
+        verify { nativeMapView.flyTo(target, -1.0, -1.0, -1.0, null, 100, -1.0, -1.0, -1.0) }
         verify { callback.onFinish() }
     }
 
@@ -157,7 +198,7 @@ class TransformTest : BaseTest() {
 
         transform.animateCamera(maplibreMap, update, 100, callback)
 
-        verify(exactly = 0, verifyBlock = { nativeMapView.flyTo(any(), any(), any(), any(), any(), any()) })
+        verify(exactly = 0, verifyBlock = { nativeMapView.flyTo(any(), any(), any(), any(), any(), any(), any(), any(), any()) })
         verify { callback.onFinish() }
     }
 

@@ -314,13 +314,32 @@ void NativeMapView::moveByAround(jni::JNIEnv&, jni::jdouble dx, jni::jdouble dy,
     map->moveBy({dx, dy}, mln::ScreenCoordinate{x, y});
 }
 
+namespace {
+// roll, fov (degrees) and centerAltitude (meters) from Java: -1 means "keep the current value",
+// like bearing, pitch and zoom.
+void setRollFovAltitude(mln::CameraOptions& options, jni::jdouble roll, jni::jdouble fov, jni::jdouble centerAltitude) {
+    if (roll != -1) {
+        options.roll = roll;
+    }
+    if (fov != -1) {
+        options.fov = fov;
+    }
+    if (centerAltitude != -1) {
+        options.centerAltitude = centerAltitude;
+    }
+}
+} // namespace
+
 void NativeMapView::jumpTo(jni::JNIEnv& env,
                            jni::jdouble bearing,
                            jni::jdouble latitude,
                            jni::jdouble longitude,
                            jni::jdouble pitch,
                            jni::jdouble zoom,
-                           const jni::Array<jni::jdouble>& padding) {
+                           const jni::Array<jni::jdouble>& padding,
+                           jni::jdouble roll,
+                           jni::jdouble fov,
+                           jni::jdouble centerAltitude) {
     mln::CameraOptions options;
     if (bearing != -1) {
         options.bearing = bearing;
@@ -337,6 +356,7 @@ void NativeMapView::jumpTo(jni::JNIEnv& env,
     if (zoom != -1) {
         options.zoom = zoom;
     }
+    setRollFovAltitude(options, roll, fov, centerAltitude);
 
     map->jumpTo(options);
 }
@@ -349,7 +369,10 @@ void NativeMapView::easeTo(jni::JNIEnv& env,
                            jni::jdouble pitch,
                            jni::jdouble zoom,
                            const jni::Array<jni::jdouble>& padding,
-                           jni::jboolean easing) {
+                           jni::jboolean easing,
+                           jni::jdouble roll,
+                           jni::jdouble fov,
+                           jni::jdouble centerAltitude) {
     mln::CameraOptions cameraOptions;
     if (bearing != -1) {
         cameraOptions.bearing = bearing;
@@ -366,6 +389,7 @@ void NativeMapView::easeTo(jni::JNIEnv& env,
     if (zoom != -1) {
         cameraOptions.zoom = zoom;
     }
+    setRollFovAltitude(cameraOptions, roll, fov, centerAltitude);
 
     mln::AnimationOptions animationOptions;
     animationOptions.duration.emplace(mln::Milliseconds(duration));
@@ -384,7 +408,10 @@ void NativeMapView::flyTo(jni::JNIEnv& env,
                           jni::jlong duration,
                           jni::jdouble pitch,
                           jni::jdouble zoom,
-                          const jni::Array<jni::jdouble>& padding) {
+                          const jni::Array<jni::jdouble>& padding,
+                          jni::jdouble roll,
+                          jni::jdouble fov,
+                          jni::jdouble centerAltitude) {
     mln::CameraOptions cameraOptions;
     if (bearing != -1) {
         cameraOptions.bearing = bearing;
@@ -401,6 +428,7 @@ void NativeMapView::flyTo(jni::JNIEnv& env,
     if (zoom != -1) {
         cameraOptions.zoom = zoom;
     }
+    setRollFovAltitude(cameraOptions, roll, fov, centerAltitude);
 
     mln::AnimationOptions animationOptions;
     animationOptions.duration.emplace(mln::Milliseconds(duration));

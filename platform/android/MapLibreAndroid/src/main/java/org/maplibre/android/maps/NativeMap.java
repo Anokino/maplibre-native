@@ -45,12 +45,34 @@ interface NativeMap {
   // Camera API
   //
 
-  void jumpTo(@NonNull LatLng center, double zoom, double pitch, double bearing, double[] padding);
+  default void jumpTo(@NonNull LatLng center, double zoom, double pitch, double bearing, double[] padding) {
+    jumpTo(center, zoom, pitch, bearing, padding, -1, -1, -1);
+  }
 
+  /**
+   * Like {@link #jumpTo(LatLng, double, double, double, double[])}, with the roll and the vertical field of view
+   * of the camera (degrees) and the altitude of the center (meters). -1 leaves a value unchanged.
+   */
+  void jumpTo(@NonNull LatLng center, double zoom, double pitch, double bearing, double[] padding,
+              double roll, double fov, double centerAltitude);
+
+  default void easeTo(@NonNull LatLng center, double zoom, double bearing, double pitch, double[] padding,
+                      long duration, boolean easingInterpolator) {
+    easeTo(center, zoom, bearing, pitch, padding, duration, easingInterpolator, -1, -1, -1);
+  }
+
+  /** Like the overload above, with roll, field of view (degrees) and center altitude (meters); -1: unchanged. */
   void easeTo(@NonNull LatLng center, double zoom, double bearing, double pitch, double[] padding, long duration,
-              boolean easingInterpolator);
+              boolean easingInterpolator, double roll, double fov, double centerAltitude);
 
-  void flyTo(@NonNull LatLng center, double zoom, double bearing, double pitch, double[] padding, long duration);
+  default void flyTo(@NonNull LatLng center, double zoom, double bearing, double pitch, double[] padding,
+                     long duration) {
+    flyTo(center, zoom, bearing, pitch, padding, duration, -1, -1, -1);
+  }
+
+  /** Like the overload above, with roll, field of view (degrees) and center altitude (meters); -1: unchanged. */
+  void flyTo(@NonNull LatLng center, double zoom, double bearing, double pitch, double[] padding, long duration,
+             double roll, double fov, double centerAltitude);
 
   void moveBy(double deltaX, double deltaY, long duration);
 

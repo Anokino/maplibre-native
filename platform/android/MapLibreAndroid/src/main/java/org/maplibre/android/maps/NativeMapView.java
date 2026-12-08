@@ -798,31 +798,33 @@ final class NativeMapView implements NativeMap {
   }
 
   @Override
-  public void jumpTo(@NonNull LatLng center, double zoom, double pitch, double angle, double[] padding) {
+  public void jumpTo(@NonNull LatLng center, double zoom, double pitch, double angle, double[] padding,
+                     double roll, double fov, double centerAltitude) {
     if (checkState("jumpTo")) {
       return;
     }
     nativeJumpTo(angle, center.getLatitude(), center.getLongitude(), pitch, zoom,
-      getAnimationPaddingAndClearCachedInsets(padding));
+      getAnimationPaddingAndClearCachedInsets(padding), roll, fov, centerAltitude);
   }
 
   @Override
   public void easeTo(@NonNull LatLng center, double zoom, double angle, double pitch, double[] padding, long duration,
-                     boolean easingInterpolator) {
+                     boolean easingInterpolator, double roll, double fov, double centerAltitude) {
     if (checkState("easeTo")) {
       return;
     }
     nativeEaseTo(angle, center.getLatitude(), center.getLongitude(), duration, pitch, zoom,
-      getAnimationPaddingAndClearCachedInsets(padding), easingInterpolator);
+      getAnimationPaddingAndClearCachedInsets(padding), easingInterpolator, roll, fov, centerAltitude);
   }
 
   @Override
-  public void flyTo(@NonNull LatLng center, double zoom, double angle, double pitch, double[] padding, long duration) {
+  public void flyTo(@NonNull LatLng center, double zoom, double angle, double pitch, double[] padding, long duration,
+                    double roll, double fov, double centerAltitude) {
     if (checkState("flyTo")) {
       return;
     }
     nativeFlyTo(angle, center.getLatitude(), center.getLongitude(), duration, pitch, zoom,
-      getAnimationPaddingAndClearCachedInsets(padding));
+      getAnimationPaddingAndClearCachedInsets(padding), roll, fov, centerAltitude);
   }
 
   @Override
@@ -1713,16 +1715,17 @@ final class NativeMapView implements NativeMap {
 
   @Keep
   private native void nativeJumpTo(double angle, double latitude, double longitude, double pitch, double zoom,
-                                   double[] padding);
+                                   double[] padding, double roll, double fov, double centerAltitude);
 
   @Keep
   private native void nativeEaseTo(double angle, double latitude, double longitude,
                                    long duration, double pitch, double zoom, double[] padding,
-                                   boolean easingInterpolator);
+                                   boolean easingInterpolator, double roll, double fov, double centerAltitude);
 
   @Keep
   private native void nativeFlyTo(double angle, double latitude, double longitude,
-                                  long duration, double pitch, double zoom, double[] padding);
+                                  long duration, double pitch, double zoom, double[] padding,
+                                  double roll, double fov, double centerAltitude);
 
   @NonNull
   @Keep
