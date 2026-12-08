@@ -1,0 +1,87 @@
+# Moondo : MapLibre Android (rendu Vulkan, arm64-v8a) avec nos correctifs, publié en dépôt Maven
+# dans la branche « maven » de ce fork. Les applis le lisent à
+# https://raw.githubusercontent.com/Anokino/maplibre-native/maven/
+#
+# Le fork est public : ces minutes ne sont pas décomptées.
+name: moondo-aar
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "moondo/**"
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: moondo-aar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aar:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: platform/android
+    env:
+      IS_LOCAL_DEVELOPMENT: false
+      MLN_ANDROID_STL: c++_static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-android-ci
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: npm install
+        run: npm ci --ignore-scripts
+        working-directory: .
+
+      - name: Style code
+        run: node platform/android/scripts/generate-style-code.mjs
+        working-directory: .
+
+      # Version : celle de la base, plus « -moondo.N » (N = numéro de cette exécution).
+      - name: Version
+        run: |
+          v="$(cat VERSION)-moondo.${GITHUB_RUN_NUMBER}"
+          echo "$v" > VERSION
+          echo "MOONDO_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Version : $v"
+
+      - name: Unit tests (camera)
+        run: ./gradlew -Pmaplibre.abis=none :MapLibreAndroid:testVulkanDebugUnitTest --tests "org.maplibre.android.maps.TransformTest" --tests "org.maplibre.android.camera.*"
+
+      - name: Build and publish (Vulkan, Release, arm64-v8a)
+        run: ./gradlew -Pmaplibre.abis=arm64-v8a :MapLibreAndroid:publishVulkanReleasePublications -PpublicationRepositoryUrl="file://$PWD/build/maven-repository"
+
+      - name: Push to the maven branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          repo="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          dir="$RUNNER_TEMP/maven"
+          if git ls-remote --exit-code --heads "$repo" maven >/dev/null 2>&1; then
+            git clone -q --depth 1 -b maven "$repo" "$dir"
+          else
+            mkdir -p "$dir" && git -C "$dir" init -q -b maven && git -C "$dir" remote add origin "$repo"
+          fi
+          cp -r build/maven-repository/. "$dir/"
+          cd "$dir"
+          printf '# MapLibre Android pour Moondo\n\nDépôt Maven : `https://raw.githubusercontent.com/%s/maven/`\n\nDernière version : `%s` (branche `%s`, commit `%s`).\n' \
+            "$GITHUB_REPOSITORY" "$MOONDO_VERSION" "$GITHUB_REF_NAME" "$GITHUB_SHA" > README.md
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "MapLibre Android $MOONDO_VERSION ($GITHUB_REF_NAME @ ${GITHUB_SHA::7})"
+          git push -q origin maven
+          echo "### MapLibre Android $MOONDO_VERSION publié dans la branche maven" >> "$GITHUB_STEP_SUMMARY"
