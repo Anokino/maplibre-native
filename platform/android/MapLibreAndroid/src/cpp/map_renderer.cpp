@@ -5,8 +5,12 @@
 #include <mln/util/instrumentation.hpp>
 #include <mln/util/logging.hpp>
 #include <mln/util/run_loop.hpp>
+#include <mln/math/angles.hpp>
+#include <mln/renderer/update_parameters.hpp>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 #include <android/native_window_jni.h>
 
 #include "attach_env.hpp"
@@ -275,6 +279,15 @@ void MapRenderer::render(JNIEnv&) {
 
     renderer->render(params);
 
+    // Moondo: keep the camera of this frame for views laid over the map. A copy, not the shared
+    // parameters: TransformState computes its matrices lazily, so reading the same one from the
+    // main thread while the next frame renders would race.
+    {
+        std::scoped_lock lock(renderedMutex);
+        renderedState.emplace(params->transformState);
+        renderedFrame++;
+    }
+
     // Deliver the snapshot if requested
     if (snapshotCallback) {
         snapshotCallback->operator()(backend->readFramebuffer());
@@ -378,6 +391,52 @@ void MapRenderer::setSwapBehaviorFlush(JNIEnv&, jboolean flush) {
     }
 }
 
+jni::jlong MapRenderer::renderedPixelsForLatLngs(JNIEnv& env,
+                                                 const jni::Array<jni::jdouble>& input,
+                                                 jni::Array<jni::jdouble>& output,
+                                                 jni::Array<jni::jdouble>& camera) {
+    std::optional<TransformState> state;
+    std::uint64_t frame = 0;
+    {
+        std::scoped_lock lock(renderedMutex);
+        if (!renderedState) return 0;
+        state.emplace(*renderedState);
+        frame = renderedFrame;
+    }
+
+    jni::NullCheck(env, &input);
+    jni::NullCheck(env, &output);
+    const std::size_t len = std::min(static_cast<std::size_t>(input.Length(env)),
+                                     static_cast<std::size_t>(output.Length(env))) &
+                            ~std::size_t{1};
+    if (len > 0) {
+        std::vector<jni::jdouble> in(len);
+        input.GetRegion(env, 0, in);
+        std::vector<jni::jdouble> out(len);
+        const double height = state->getSize().height;
+        for (std::size_t i = 0; i < len; i += 2) {
+            // Same as Map::pixelForLatLng, on the copy of the frame's camera.
+            const LatLng latLng = state->latLngNearCenter(LatLng(in[i], in[i + 1]));
+            ScreenCoordinate point = state->latLngToScreenCoordinate(latLng);
+            out[i] = point.x * pixelRatio;
+            out[i + 1] = (height - point.y) * pixelRatio;
+        }
+        output.SetRegion<std::vector<jni::jdouble>>(env, 0, out);
+    }
+
+    if (camera && camera.Length(env) >= 4) {
+        const EdgeInsets insets = state->getEdgeInsets();
+        std::vector<jni::jdouble> cam = {
+            state->getZoom(),
+            util::rad2deg(state->getPitch()),
+            insets.top() * pixelRatio,
+            insets.bottom() * pixelRatio,
+        };
+        camera.SetRegion<std::vector<jni::jdouble>>(env, 0, cam);
+    }
+    return static_cast<jni::jlong>(frame);
+}
+
 // Static methods //
 
 void MapRenderer::registerNative(jni::JNIEnv& env) {
@@ -399,7 +458,8 @@ void MapRenderer::registerNative(jni::JNIEnv& env) {
         METHOD(&MapRenderer::onSurfaceCreated, "nativeOnSurfaceCreated"),
         METHOD(&MapRenderer::onSurfaceChanged, "nativeOnSurfaceChanged"),
         METHOD(&MapRenderer::onSurfaceDestroyed, "nativeOnSurfaceDestroyed"),
-        METHOD(&MapRenderer::setSwapBehaviorFlush, "nativeSetSwapBehaviorFlush"));
+        METHOD(&MapRenderer::setSwapBehaviorFlush, "nativeSetSwapBehaviorFlush"),
+        METHOD(&MapRenderer::renderedPixelsForLatLngs, "nativeRenderedPixelsForLatLngs"));
 }
 
 MapRenderer& MapRenderer::getNativePeer(JNIEnv& env, const jni::Object<MapRenderer>& jObject) {

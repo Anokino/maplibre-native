@@ -3,6 +3,7 @@
 #include <mln/actor/actor_ref.hpp>
 #include <mln/actor/scheduler.hpp>
 #include <mln/util/image.hpp>
+#include <mln/map/transform_state.hpp>
 
 #include <memory>
 #include <mutex>
@@ -94,6 +95,17 @@ public:
 
     void SetAsyncRendererCleanup(bool value) { asyncRendererCleanup = value; }
 
+    // Moondo: projects points with the camera of the last frame drawn (not the camera of the
+    // main thread, which runs ahead while a frame is being drawn), so that views laid over the
+    // map stay on it when the renderer falls behind. Main thread.
+    // input: lat, lng pairs. output: x, y pairs in pixels. camera (optional, 4 values): zoom,
+    // pitch in degrees, top and bottom padding in pixels. Returns the number of the frame (0: no
+    // frame drawn yet, output untouched).
+    jni::jlong renderedPixelsForLatLngs(JNIEnv&,
+                                        const jni::Array<jni::jdouble>& input,
+                                        jni::Array<jni::jdouble>& output,
+                                        jni::Array<jni::jdouble>& camera);
+
 protected:
     // Called from the GL Thread //
 
@@ -164,6 +176,11 @@ private:
     bool framebufferSizeChanged = false;
     bool swapBehaviorFlush = false;
     bool asyncRendererCleanup = false;
+
+    // Moondo: camera of the last frame drawn (see renderedPixelsForLatLngs).
+    std::mutex renderedMutex;
+    std::optional<TransformState> renderedState;
+    std::uint64_t renderedFrame = 0;
 
     mapbox::base::WeakPtrFactory<Scheduler> weakFactory{this};
     // Do not add members here, see `WeakPtrFactory`

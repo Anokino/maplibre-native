@@ -518,6 +518,22 @@ public class MapView extends FrameLayout implements NativeMapView.ViewCallback {
     return renderView;
   }
 
+  /**
+   * Moondo: projects points with the camera of the last frame the map drew (see
+   * {@link MapRenderer#renderedPixelsForLatLngs}). Unlike {@link Projection#toScreenLocation},
+   * positions follow what is on screen, even while the renderer falls behind the camera.
+   *
+   * @return the number of the frame, 0 if none was drawn yet (arrays untouched)
+   */
+  @UiThread
+  public long getRenderedPixelsForLatLngs(@NonNull double[] latLngs, @NonNull double[] pixels,
+                                          @Nullable double[] camera) {
+    if (destroyed || mapRenderer == null) {
+      return 0;
+    }
+    return mapRenderer.renderedPixelsForLatLngs(latLngs, pixels, camera);
+  }
+
   @Override
   public boolean onTouchEvent(MotionEvent event) {
     if (!isGestureDetectorInitialized()) {

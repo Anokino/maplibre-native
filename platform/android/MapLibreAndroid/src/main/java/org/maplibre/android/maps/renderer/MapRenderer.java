@@ -8,6 +8,8 @@ import android.view.View;
 import androidx.annotation.CallSuper;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.UiThread;
 
 import org.maplibre.android.LibraryLoader;
 import org.maplibre.android.log.Logger;
@@ -161,6 +163,25 @@ public abstract class MapRenderer implements MapRendererScheduler {
   void queueEvent(MapRendererRunnable runnable) {
     this.queueEvent((Runnable) runnable);
   }
+
+  /**
+   * Moondo: projects points with the camera of the last frame drawn, not the camera of the main
+   * thread, which runs ahead while a frame is being drawn. Views laid over the map with these
+   * positions stay on it when the renderer falls behind.
+   *
+   * @param latLngs latitude, longitude pairs
+   * @param pixels  receives x, y pairs, in pixels
+   * @param camera  receives zoom, pitch in degrees, top and bottom padding in pixels (4 values), or null
+   * @return the number of the frame these positions belong to; 0 if no frame was drawn yet
+   * (pixels and camera untouched)
+   */
+  @UiThread
+  public long renderedPixelsForLatLngs(@NonNull double[] latLngs, @NonNull double[] pixels,
+                                       @Nullable double[] camera) {
+    return nativeRenderedPixelsForLatLngs(latLngs, pixels, camera);
+  }
+
+  private native long nativeRenderedPixelsForLatLngs(double[] latLngs, double[] pixels, double[] camera);
 
   private native void nativeInitialize(MapRenderer self,
                                        float pixelRatio,
