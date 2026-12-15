@@ -1,4 +1,4 @@
-# Moondo : MapLibre Android (rendu Vulkan, arm64-v8a) avec nos correctifs, publié en dépôt Maven
+# Moondo : MapLibre Android (rendu Vulkan, arm64-v8a et x86_64 pour les émulateurs) avec nos correctifs, publié en dépôt Maven
 # dans la branche « maven » de ce fork. Les applis le lisent à
 # https://raw.githubusercontent.com/Anokino/maplibre-native/maven/
 #
@@ -61,8 +61,9 @@ jobs:
       - name: Unit tests (camera)
         run: ./gradlew -Pmaplibre.abis=none :MapLibreAndroid:testVulkanDebugUnitTest --tests "org.maplibre.android.maps.TransformTest" --tests "org.maplibre.android.camera.*"
 
-      - name: Build and publish (Vulkan, Release, arm64-v8a)
-        run: ./gradlew -Pmaplibre.abis=arm64-v8a :MapLibreAndroid:publishVulkanReleasePublications -PpublicationRepositoryUrl="file://$PWD/build/maven-repository"
+      # x86_64 : émulateurs sans traduction ARM (images Android Automotive).
+      - name: Build and publish (Vulkan, Release, arm64-v8a + x86_64)
+        run: ./gradlew "-Pmaplibre.abis=arm64-v8a x86_64" :MapLibreAndroid:publishVulkanReleasePublications -PpublicationRepositoryUrl="file://$PWD/build/maven-repository"
 
       - name: Push to the maven branch
         env:
