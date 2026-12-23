@@ -225,8 +225,8 @@ void Context::initPipelineCache() {
                                                uuid});
 
     // The entry's name covers the device, the driver version and the cache UUID, so it can only hold this driver's
-    // data; the header is still checked against corruption. Its device fields are not compared: the driver checks
-    // them, and some drivers (Mesa's lavapipe) write values that differ from the properties they report.
+    // data, and the driver checks the device fields itself. The header is still checked: some drivers return a
+    // truncated one (Mesa 26.2's lavapipe gives 20 of its 32 bytes), which is not handed back to them.
     std::optional<std::string> data = gfx::ShaderCache::load(pipelineCacheName);
     if (data && (data->size() < pipelineCacheHeaderSize || readU32(*data, 0) < pipelineCacheHeaderSize ||
                  readU32(*data, 0) > data->size() || readU32(*data, 4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)) {
