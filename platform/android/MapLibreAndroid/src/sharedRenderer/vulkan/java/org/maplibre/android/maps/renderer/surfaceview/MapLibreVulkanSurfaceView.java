@@ -75,8 +75,13 @@ public class MapLibreVulkanSurfaceView extends MapLibreSurfaceView {
     final long last = lastVsyncNanos;
     // A little after the vsync, so that the frame is not presented before the UI thread's frame starts.
     final long margin = 1_000_000L;
-    if (last == 0 || last > drawnAtNanos + period) {
+    if (last == 0) {
+      // No vsync seen yet: one frame later.
       return drawnAtNanos + period;
+    }
+    if (last >= drawnAtNanos) {
+      // The UI thread's frame already started after this one was drawn: present now.
+      return last + margin;
     }
     final long vsyncsSince = (drawnAtNanos - last) / period + 1;
     return last + vsyncsSince * period + margin;
