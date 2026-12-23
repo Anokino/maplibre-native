@@ -55,6 +55,7 @@
 #include <chrono>
 #include <filesystem>
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 #include <mutex>
@@ -902,6 +903,13 @@ TEST(Map, RendersWithShaderCache) {
                 if (name.rfind("vulkan-pipelines-", 0) != 0 || name.find(".tmp-") != std::string::npos) continue;
                 ++pipelineCaches;
                 const std::string data = util::read_file(entry.path().string());
+                std::string bytes;
+                for (const char c : data.substr(0, 64)) {
+                    char hex[4];
+                    std::snprintf(hex, sizeof(hex), " %02x", static_cast<unsigned char>(c));
+                    bytes += hex;
+                }
+                SCOPED_TRACE(name + ":" + bytes);
                 uint32_t words[2] = {0, 0};
                 std::memcpy(words, data.data(), std::min(data.size(), sizeof(words)));
                 EXPECT_GE(data.size(), 32u) << name;
