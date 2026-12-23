@@ -1155,8 +1155,8 @@ void resetAccessed(const std::string& path) {
 
 int64_t accessedOf(const std::string& path, const char* table) {
     mapbox::sqlite::Database db = mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadOnly);
-    mapbox::sqlite::Statement stmt{db, table == std::string("tiles") ? "SELECT max(accessed) FROM tiles"
-                                                                       : "SELECT max(accessed) FROM resources"};
+    mapbox::sqlite::Statement stmt{
+        db, table == std::string("tiles") ? "SELECT max(accessed) FROM tiles" : "SELECT max(accessed) FROM resources"};
     mapbox::sqlite::Query query{stmt};
     query.run();
     return query.get<int64_t>(0);

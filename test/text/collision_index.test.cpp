@@ -40,7 +40,8 @@ PlacedFeatureResult placePoint(CollisionIndex& index,
     const TileProjector projector(state, centerTile);
     const LabelPlaneProjector labelPlane(projector, false, false, 1.0f);
     const RefIndexedSubfeature subfeature(0, sourceLayer, bucketName, 0);
-    CollisionFeature feature(GeometryCoordinates{}, Anchor(anchor.x, anchor.y, 0, 0), std::nullopt, 1.0f, {}, subfeature, 0);
+    CollisionFeature feature(
+        GeometryCoordinates{}, Anchor(anchor.x, anchor.y, 0, 0), std::nullopt, 1.0f, {}, subfeature, 0);
     feature.boxes = {CollisionBox(anchor, -10, -10, 10, 10)};
     const PlacedSymbol symbol(
         anchor, 0, 16, 16, {{0, 0}}, WritingModeType::Horizontal, GeometryCoordinates{}, {}, std::nullopt);
