@@ -197,8 +197,7 @@ void Context::destroyResources() {
 
 namespace {
 
-// VkPipelineCacheHeaderVersionOne, read by hand: the driver rejects a cache from another device or driver
-// version, but some drivers have crashed on one, so it is checked first.
+// VkPipelineCacheHeaderVersionOne: headerSize, headerVersion, vendorID, deviceID, pipelineCacheUUID.
 constexpr std::size_t pipelineCacheHeaderSize = 16 + VK_UUID_SIZE;
 
 uint32_t readU32(const std::string& data, std::size_t offset) {
@@ -224,17 +223,15 @@ void Context::initPipelineCache() {
                                                std::to_string(properties.driverVersion),
                                                uuid});
 
+    // The entry's name covers the device, the driver version and the cache UUID, so it can only hold this driver's
+    // data; the header is still checked against corruption. Its device fields are not compared: the driver checks
+    // them, and some drivers (Mesa's lavapipe) write values that differ from the properties they report.
     std::optional<std::string> data = gfx::ShaderCache::load(pipelineCacheName);
-    if (data) {
-        const bool usable = data->size() >= pipelineCacheHeaderSize && readU32(*data, 0) >= pipelineCacheHeaderSize &&
-                            readU32(*data, 4) == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
-                            readU32(*data, 8) == properties.vendorID && readU32(*data, 12) == properties.deviceID &&
-                            std::memcmp(data->data() + 16, uuid.data(), VK_UUID_SIZE) == 0;
-        if (!usable) {
-            Log::Info(Event::Render, "Vulkan pipeline cache from another device or driver, ignored");
-            gfx::ShaderCache::remove(pipelineCacheName);
-            data.reset();
-        }
+    if (data && (data->size() < pipelineCacheHeaderSize || readU32(*data, 0) < pipelineCacheHeaderSize ||
+                 readU32(*data, 0) > data->size() || readU32(*data, 4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)) {
+        Log::Info(Event::Render, "Vulkan pipeline cache unreadable, ignored");
+        gfx::ShaderCache::remove(pipelineCacheName);
+        data.reset();
     }
 
     if (data) {

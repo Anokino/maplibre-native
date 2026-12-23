@@ -874,6 +874,7 @@ TEST(Map, RendersWithShaderCache) {
     };
 
     // The first map compiles its programs and stores them, the second one reads them back: same picture.
+    FixtureLog log;
     for (int pass = 0; pass < 2; ++pass) {
         {
             MapTest<> test;
@@ -895,6 +896,10 @@ TEST(Map, RendersWithShaderCache) {
 #endif
         }
     }
+#if MLN_RENDER_BACKEND_VULKAN
+    EXPECT_EQ(1u, log.count({EventSeverity::Info, Event::Render, -1, "Vulkan pipeline cache read"}, true));
+    EXPECT_EQ(0u, log.count({EventSeverity::Info, Event::Render, -1, "Vulkan pipeline cache unreadable"}, true));
+#endif
 
     gfx::ShaderCache::setDirectory({});
     std::filesystem::remove_all(dir);
