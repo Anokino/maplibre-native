@@ -5,5 +5,6 @@
   "render-tests/projection/globe/fill-planet-pole": "fill outline anti-aliasing differs from the Metal expectation",
   "render-tests/projection/globe/fill-planet-pole-top": "fill outline anti-aliasing differs from the Metal expectation",
   "render-tests/projection/globe/fill-planet-tiles": "fill outline anti-aliasing differs from the Metal expectation",
-  "render-tests/projection/globe/debug-tile-borders": "the tile border is a hardware wide line here and an anti-aliased polyline in the Metal expectation"
+  "render-tests/projection/globe/debug-tile-borders": "the tile border is a hardware wide line here and an anti-aliased polyline in the Metal expectation",
+  "render-tests/fill-extrusion-pattern/tile-buffer": "Moondo fork: differs on the CI runner (Mesa 26.2.4 lavapipe) from every expectation, the Mesa 26.2 one included, on the 2026.11.2-globe base as well"
 }
