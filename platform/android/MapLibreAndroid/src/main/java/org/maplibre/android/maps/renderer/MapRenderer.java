@@ -6,6 +6,7 @@ import android.view.TextureView;
 import android.view.View;
 
 import java.io.File;
+import java.util.concurrent.locks.LockSupport;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.Keep;
@@ -53,7 +54,10 @@ public abstract class MapRenderer implements MapRendererScheduler {
 
   // Holds the pointer to the native peer after initialization
   private long nativePtr = 0;
-  private double expectedRenderTime = 0;
+  // Moondo: frame rate limit, asked for on any thread and applied by the render thread on absolute deadlines.
+  private volatile int maximumFps = 0;
+  private int pacedFps = 0;
+  private final FramePacer framePacer = new FramePacer();
   private MapLibreMap.OnFpsChangedListener onFpsChangedListener;
 
   public static MapRenderer create(MapLibreMapOptions options, @NonNull Context context, Runnable initCallback) {
@@ -172,19 +176,22 @@ public abstract class MapRenderer implements MapRendererScheduler {
 
   @CallSuper
   protected void onDrawFrame() {
-    long startTime = System.nanoTime();
+    final int fps = maximumFps;
+    if (fps != pacedFps) {
+      pacedFps = fps;
+      framePacer.setMaximumFps(fps);
+    }
+    framePacer.frameStarted(System.nanoTime());
     try {
       nativeRender();
     } catch (java.lang.Error error) {
       Logger.e(TAG, error.getMessage());
     }
-    long renderTime = System.nanoTime() - startTime;
-    if (renderTime < expectedRenderTime) {
-      try {
-        Thread.sleep((long) ((expectedRenderTime - renderTime) / 1E6));
-      } catch (InterruptedException ex) {
-        Logger.e(TAG, ex.getMessage());
-      }
+    // Moondo: wait for the next frame's deadline (absolute, below the millisecond: the previous relative sleep,
+    // rounded down to the millisecond, gave about 62 fps for 60 and kept the surface's queue full).
+    final long wait = framePacer.waitAfterFrame(System.nanoTime());
+    if (wait > 0) {
+      sleepUntil(System.nanoTime() + wait);
     }
     if (onFpsChangedListener != null) {
       updateFps();
@@ -293,6 +300,17 @@ public abstract class MapRenderer implements MapRendererScheduler {
       // Not valid, just return
       return;
     }
-    expectedRenderTime = 1E9 / maximumFps;
+    this.maximumFps = maximumFps;
+  }
+
+  /** Sleeps until {@code deadline} ({@link System#nanoTime()}), or until the thread is interrupted (flag kept). */
+  private static void sleepUntil(long deadline) {
+    long remaining;
+    while ((remaining = deadline - System.nanoTime()) > 0) {
+      LockSupport.parkNanos(remaining);
+      if (Thread.currentThread().isInterrupted()) {
+        return;
+      }
+    }
   }
 }

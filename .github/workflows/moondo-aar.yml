@@ -63,8 +63,8 @@ jobs:
           echo "MOONDO_VERSION=$v" >> "$GITHUB_ENV"
           echo "Version : $v"
 
-      - name: Unit tests (camera)
-        run: ./gradlew -Pmaplibre.abis=none :MapLibreAndroid:testVulkanDebugUnitTest --tests "org.maplibre.android.maps.TransformTest" --tests "org.maplibre.android.camera.*"
+      - name: Unit tests (camera, frame pacing)
+        run: ./gradlew -Pmaplibre.abis=none :MapLibreAndroid:testVulkanDebugUnitTest --tests "org.maplibre.android.maps.TransformTest" --tests "org.maplibre.android.camera.*" --tests "org.maplibre.android.maps.renderer.FramePacerTest"
 
       # x86_64 : émulateurs sans traduction ARM (images Android Automotive).
       - name: Build and publish (Vulkan, Release, arm64-v8a + x86_64)
