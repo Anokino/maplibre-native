@@ -599,7 +599,9 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
             {placedSymbol.anchorPoint.x, placedSymbol.anchorPoint.y});
 
         // Don't bother calculating the correct point for invisible labels.
-        if (anchorPos.occluded || !isVisible(anchorPos.point, clippingBuffer)) {
+        // An anchor behind the camera projects mirrored, possibly inside the viewport: never draw it.
+        if (anchorPos.occluded || anchorPos.signedDistanceFromCamera <= 0 ||
+            !isVisible(anchorPos.point, clippingBuffer)) {
             hideGlyphs(placedSymbol.glyphOffsets.size(), dynamicVertexArray);
             continue;
         }

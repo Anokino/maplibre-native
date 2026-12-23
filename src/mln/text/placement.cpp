@@ -689,7 +689,7 @@ JointPlacement Placement::placeSymbol(const SymbolInstance& symbolInstance, cons
         return kUnplaced;
     }
 
-    // Symbols behind the planet's horizon stay hidden even when overlap is allowed.
+    // Symbols behind the planet's horizon or behind the camera stay hidden even when overlap is allowed.
     JointPlacement result((placeText || ctx.alwaysShowText) && !placed.occluded,
                           (placeIcon || ctx.alwaysShowIcon) && !iconOccluded,
                           offscreen || bucket.justReloaded);

@@ -19,7 +19,7 @@ struct TileDistance;
 struct PlacedFeatureResult {
     bool placed = false;
     bool offscreen = false;
-    /// Behind the planet's horizon: hidden even when overlap is allowed.
+    /// Behind the planet's horizon or behind the camera: hidden even when overlap is allowed.
     bool occluded = false;
 };
 
@@ -114,7 +114,11 @@ private:
         bool occluded;
     };
 
+    /// A point with a non-positive w is on or behind the camera's plane: its projection is meaningless.
+    static bool isInFrontOfCamera(double signedDistanceFromCamera) { return signedDistanceFromCamera > 0.0; }
+
     ProjectedAnchor toViewport(const ProjectedTilePoint&) const;
+    Point<float> toViewportPoint(const ProjectedTilePoint&) const;
     ProjectedAnchor projectAndGetPerspectiveRatio(const TileProjector&, const Point<float>& point) const;
     Point<float> projectPoint(const mat4& posMatrix, const Point<float>& point) const;
     Point<float> projectPoint(const TileProjector&, const Point<float>& point) const;

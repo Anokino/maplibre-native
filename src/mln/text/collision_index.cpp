@@ -302,7 +302,15 @@ PlacedFeatureResult CollisionIndex::placeLineFeature(
             continue;
         }
 
-        const auto projectedPoint = projectPoint(tileProjector, circle.anchor + translation);
+        const auto projectedTilePoint = tileProjector.project(
+            {circle.anchor.x + translation.x, circle.anchor.y + translation.y});
+        if (!isInFrontOfCamera(projectedTilePoint.signedDistanceFromCamera)) {
+            // This part of the line is behind the camera: its glyphs are not drawn (symbol_projection truncates the
+            // line there), and its mirrored projection would collide with labels that are on screen.
+            previousCirclePlaced = false;
+            continue;
+        }
+        const auto projectedPoint = toViewportPoint(projectedTilePoint);
         const float tileUnitRadius = (circle.x2 - circle.x1) / 2;
         const float radius = tileUnitRadius * tileToViewport;
 
@@ -475,11 +483,16 @@ CollisionIndex::ProjectedAnchor CollisionIndex::toViewport(const ProjectedTilePo
             // to scale down boxes in the distance
             .perspectiveRatio = 0.5f + 0.5f * transformState.getCameraToCenterDistance() / distance,
             .signedDistanceFromCamera = distance,
-            .occluded = projected.occluded};
+            // A point behind the camera's plane divides by a negative w and lands mirrored on the screen, often in
+            // the sky of a pitched map: treat it as hidden, like a point behind the planet's horizon.
+            .occluded = projected.occluded || !isInFrontOfCamera(distance)};
 }
 
 Point<float> CollisionIndex::projectPoint(const TileProjector& tileProjector, const Point<float>& point) const {
-    const auto projected = tileProjector.project({point.x, point.y});
+    return toViewportPoint(tileProjector.project({point.x, point.y}));
+}
+
+Point<float> CollisionIndex::toViewportPoint(const ProjectedTilePoint& projected) const {
     const auto size = transformState.getSize();
     return Point<float>{static_cast<float>((((projected.point.x + 1) / 2) * size.width) + viewportPadding),
                         static_cast<float>((((-projected.point.y + 1) / 2) * size.height) + viewportPadding)};
@@ -599,6 +612,11 @@ CollisionIndex::ProjectedBox CollisionIndex::projectCollisionBox(const Collision
         if (pitchWithMap) {
             const auto projected = projectAndGetPerspectiveRatio(tileProjector, point);
             anyPointVisible = anyPointVisible || !projected.occluded;
+            if (!isInFrontOfCamera(projected.signedDistanceFromCamera)) {
+                // Mirrored through the camera: it would stretch the box across the screen. The GPU clips this part
+                // of a pitched label, so the corners in front of the camera bound what is drawn.
+                continue;
+            }
             point = projected.point;
         }
         bounds[0] = std::min(bounds[0], point.x);
