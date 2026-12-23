@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <optional>
+#include <tuple>
 
 namespace mapbox {
 namespace sqlite {
@@ -96,6 +97,16 @@ public:
     void runPackDatabaseAutomatically(bool autopack_) { autopack = autopack_; }
 
     void reopenDatabaseReadOnly(bool readOnly);
+
+    /// Reading a cached resource rewrites its `accessed` timestamp, used for LRU eviction. By default that is a write
+    /// transaction (with a synchronous journal) for every read, which makes reading tiles from the cache slow on
+    /// phones, at startup above all. Deferred, the timestamps are kept in memory and written together, in one
+    /// transaction, by `flushAccessedTimestamps()`, before an eviction, and when the database is closed.
+    void setAccessedTimestampsDeferred(bool deferred);
+    bool hasPendingAccessedTimestamps() const {
+        return !pendingResourceAccesses.empty() || !pendingTileAccesses.empty();
+    }
+    void flushAccessedTimestamps();
 
     // Builds the offline-cache key for a resource. Exposed for testing.
     static std::string cacheKey(const Resource&);
@@ -189,6 +200,19 @@ private:
 
     bool autopack = true;
     bool readOnly = false;
+
+    // Deferred `accessed` timestamps (see setAccessedTimestampsDeferred).
+    using TileKey = std::tuple<std::string, uint8_t, int32_t, int32_t, int8_t>;
+    bool accessedTimestampsDeferred = false;
+    std::map<std::string, Timestamp> pendingResourceAccesses;
+    std::map<TileKey, Timestamp> pendingTileAccesses;
+    // Past this many pending timestamps, they are written at once.
+    static constexpr std::size_t maxPendingAccessedTimestamps = 4096;
+    void recordResourceAccess(const std::string& url);
+    void recordTileAccess(const Resource::TileData&);
+    // Writes the pending timestamps in the current transaction, if any. Errors are logged, not thrown.
+    void writePendingAccessedTimestamps();
+    void dropPendingAccessedTimestamps();
 };
 
 } // namespace mln

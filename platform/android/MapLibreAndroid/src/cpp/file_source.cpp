@@ -52,6 +52,11 @@ FileSource::FileSource(jni::JNIEnv& _env,
         mln::FileSourceType::ResourceLoader, resourceOptions, clientOptions);
     databaseSource = std::static_pointer_cast<mln::DatabaseFileSource>(std::shared_ptr<mln::FileSource>(
         mln::FileSourceManager::get()->getFileSource(mln::FileSourceType::Database, resourceOptions, clientOptions)));
+    // Reading a tile from the cache would otherwise rewrite its `accessed` timestamp with a synchronous write each
+    // time: hundreds of them while the first screen loads.
+    if (databaseSource) {
+        databaseSource->setProperty(mln::DEFERRED_ACCESSED_TIMESTAMPS_KEY, true);
+    }
     onlineSource = mln::FileSourceManager::get()->getFileSource(
         mln::FileSourceType::Network, resourceOptions, clientOptions);
 }

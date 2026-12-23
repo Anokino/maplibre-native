@@ -11,6 +11,7 @@
 #include <mln/util/logging.hpp>
 #include <mln/util/platform.hpp>
 #include <mln/util/thread.hpp>
+#include <mln/util/timer.hpp>
 
 #include <map>
 #include <utility>
@@ -36,6 +37,15 @@ public:
                                                                        "Cached resource is unusable");
         }
         req.invoke(&FileSourceRequest::setResponse, *offlineResponse);
+        scheduleAccessedTimestampsFlush();
+    }
+
+    void setAccessedTimestampsDeferred(bool deferred) {
+        db->setAccessedTimestampsDeferred(deferred);
+        if (!deferred) {
+            flushTimer.stop();
+            flushScheduled = false;
+        }
     }
 
     void setDatabasePath(const std::string& path, const std::function<void()>& callback) {
@@ -133,6 +143,19 @@ public:
     void reopenDatabaseReadOnly(bool readOnly) { db->reopenDatabaseReadOnly(readOnly); }
 
 private:
+    // Deferred `accessed` timestamps are written a few seconds after the first read that left one, in one
+    // transaction: the reads of a burst (startup, a pan) do not each wait for a synchronous write.
+    void scheduleAccessedTimestampsFlush() {
+        if (flushScheduled || !db->hasPendingAccessedTimestamps()) return;
+        flushScheduled = true;
+        flushTimer.start(accessedTimestampsFlushDelay, Duration::zero(), [this] {
+            flushScheduled = false;
+            db->flushAccessedTimestamps();
+        });
+    }
+
+    static constexpr Duration accessedTimestampsFlushDelay = std::chrono::seconds(10);
+
     expected<OfflineDownload*, std::exception_ptr> getDownload(int64_t regionID) {
         if (!onlineFileSource) {
             return unexpected<std::exception_ptr>(
@@ -155,6 +178,8 @@ private:
     std::unique_ptr<OfflineDatabase> db;
     std::map<int64_t, std::unique_ptr<OfflineDownload>> downloads;
     std::shared_ptr<FileSource> onlineFileSource;
+    util::Timer flushTimer;
+    bool flushScheduled = false;
 };
 
 class DatabaseFileSource::Impl {
@@ -326,6 +351,8 @@ void DatabaseFileSource::setOfflineMapboxTileCountLimit(uint64_t limit) const {
 void DatabaseFileSource::setProperty(const std::string& key, const mapbox::base::Value& value) {
     if (key == READ_ONLY_MODE_KEY && value.getBool()) {
         impl->actor().invoke(&DatabaseFileSourceThread::reopenDatabaseReadOnly, *value.getBool());
+    } else if (key == DEFERRED_ACCESSED_TIMESTAMPS_KEY && value.getBool()) {
+        impl->actor().invoke(&DatabaseFileSourceThread::setAccessedTimestampsDeferred, *value.getBool());
     } else {
         std::string message = "Resource provider does not support property " + key;
         Log::Error(Event::General, message.c_str());

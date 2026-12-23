@@ -118,4 +118,9 @@ constexpr const char* MAX_CONCURRENT_REQUESTS_KEY = "max-concurrent-requests";
 /// database opens in read-write-create mode otherwise. type: bool
 constexpr const char* READ_ONLY_MODE_KEY = "read-only-mode";
 
+/// Property to defer the `accessed` timestamps that reading a cached resource writes (for LRU eviction): when set,
+/// they are written together a few seconds later, in one transaction, instead of one synchronous write per read.
+/// type: bool
+constexpr const char* DEFERRED_ACCESSED_TIMESTAMPS_KEY = "deferred-accessed-timestamps";
+
 } // namespace mln

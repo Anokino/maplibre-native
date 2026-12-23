@@ -1144,6 +1144,113 @@ TEST(OfflineDatabase, PutReturnsSize) {
     EXPECT_EQ(0u, log.uncheckedCount());
 }
 
+namespace {
+
+// Ages every `accessed` timestamp through a second connection, then reads one back.
+void resetAccessed(const std::string& path) {
+    mapbox::sqlite::Database db = mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadWriteCreate);
+    db.exec("UPDATE resources SET accessed = 0");
+    db.exec("UPDATE tiles SET accessed = 0");
+}
+
+int64_t accessedOf(const std::string& path, const char* table) {
+    mapbox::sqlite::Database db = mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadOnly);
+    mapbox::sqlite::Statement stmt{db, table == std::string("tiles") ? "SELECT max(accessed) FROM tiles"
+                                                                       : "SELECT max(accessed) FROM resources"};
+    mapbox::sqlite::Query query{stmt};
+    query.run();
+    return query.get<int64_t>(0);
+}
+
+} // namespace
+
+TEST(OfflineDatabase, TEST_REQUIRES_WRITE(ReadUpdatesAccessedTimestampAtOnce)) {
+    FixtureLog log;
+    deleteDatabaseFiles();
+    OfflineDatabase db(filename, fixture::tileServerOptions);
+    db.put(fixture::resource, fixture::response);
+    db.put(fixture::tile, fixture::response);
+    resetAccessed(filename);
+
+    EXPECT_TRUE(bool(db.get(fixture::resource)));
+    EXPECT_TRUE(bool(db.get(fixture::tile)));
+    EXPECT_FALSE(db.hasPendingAccessedTimestamps());
+    EXPECT_GT(accessedOf(filename, "resources"), 0);
+    EXPECT_GT(accessedOf(filename, "tiles"), 0);
+    EXPECT_EQ(0u, log.uncheckedCount());
+}
+
+TEST(OfflineDatabase, TEST_REQUIRES_WRITE(DeferredAccessedTimestampsAreWrittenOnFlush)) {
+    FixtureLog log;
+    deleteDatabaseFiles();
+    OfflineDatabase db(filename, fixture::tileServerOptions);
+    db.setAccessedTimestampsDeferred(true);
+    db.put(fixture::resource, fixture::response);
+    db.put(fixture::tile, fixture::response);
+    resetAccessed(filename);
+
+    for (int i = 0; i < 3; ++i) {
+        auto resource = db.get(fixture::resource);
+        auto tile = db.get(fixture::tile);
+        ASSERT_TRUE(resource && resource->data && tile && tile->data);
+        EXPECT_EQ("first", *resource->data);
+        EXPECT_EQ("first", *tile->data);
+    }
+    // Nothing written by the reads themselves.
+    EXPECT_TRUE(db.hasPendingAccessedTimestamps());
+    EXPECT_EQ(0, accessedOf(filename, "resources"));
+    EXPECT_EQ(0, accessedOf(filename, "tiles"));
+
+    db.flushAccessedTimestamps();
+    EXPECT_FALSE(db.hasPendingAccessedTimestamps());
+    EXPECT_GT(accessedOf(filename, "resources"), 0);
+    EXPECT_GT(accessedOf(filename, "tiles"), 0);
+    EXPECT_EQ(0u, log.uncheckedCount());
+}
+
+TEST(OfflineDatabase, TEST_REQUIRES_WRITE(DeferredAccessedTimestampsAreWrittenBeforeEviction)) {
+    FixtureLog log;
+    deleteDatabaseFiles();
+    OfflineDatabase db(filename, fixture::tileServerOptions);
+    db.setAccessedTimestampsDeferred(true);
+    db.put(fixture::tile, fixture::response);
+    resetAccessed(filename);
+
+    EXPECT_TRUE(bool(db.get(fixture::tile)));
+    EXPECT_EQ(0, accessedOf(filename, "tiles"));
+
+    // A write to the ambient cache may evict: the least recently used entries are chosen from current timestamps.
+    db.put(fixture::resource, fixture::response);
+    EXPECT_FALSE(db.hasPendingAccessedTimestamps());
+    EXPECT_GT(accessedOf(filename, "tiles"), 0);
+    EXPECT_EQ(0u, log.uncheckedCount());
+}
+
+TEST(OfflineDatabase, TEST_REQUIRES_WRITE(DeferredAccessedTimestampsAreWrittenOnClose)) {
+    FixtureLog log;
+    deleteDatabaseFiles();
+    {
+        OfflineDatabase db(filename, fixture::tileServerOptions);
+        db.put(fixture::resource, fixture::response);
+        resetAccessed(filename);
+        db.setAccessedTimestampsDeferred(true);
+        EXPECT_TRUE(bool(db.get(fixture::resource)));
+        EXPECT_EQ(0, accessedOf(filename, "resources"));
+    }
+    EXPECT_GT(accessedOf(filename, "resources"), 0);
+
+    {
+        // Turning deferral off writes what is pending.
+        OfflineDatabase db(filename, fixture::tileServerOptions);
+        resetAccessed(filename);
+        db.setAccessedTimestampsDeferred(true);
+        EXPECT_TRUE(bool(db.get(fixture::resource)));
+        db.setAccessedTimestampsDeferred(false);
+        EXPECT_GT(accessedOf(filename, "resources"), 0);
+    }
+    EXPECT_EQ(0u, log.uncheckedCount());
+}
+
 TEST(OfflineDatabase, PutEvictsLeastRecentlyUsedResources) {
     FixtureLog log;
     OfflineDatabase db(":memory:", fixture::tileServerOptions);

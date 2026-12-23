@@ -11,6 +11,8 @@
 #include <mln/storage/offline_schema.hpp>
 #include <mln/storage/merge_sideloaded.hpp>
 
+#include <utility>
+
 namespace mln {
 
 // Single-point transformer for offline storage keys. For sources where the URL is
@@ -36,6 +38,7 @@ OfflineDatabase::OfflineDatabase(std::string path_, const TileServerOptions& opt
 }
 
 OfflineDatabase::~OfflineDatabase() {
+    flushAccessedTimestamps();
     cleanup();
 }
 
@@ -89,6 +92,7 @@ void OfflineDatabase::initialize() {
 
 void OfflineDatabase::changePath(const std::string& path_) {
     Log::Info(Event::Database, "Changing the database path.");
+    flushAccessedTimestamps();
     cleanup();
     path = path_;
     initialize();
@@ -162,6 +166,7 @@ void OfflineDatabase::removeExisting() {
     Log::Warning(Event::Database, "Removing existing incompatible offline database");
 
     const auto filename = db ? db->getFilename() : path;
+    dropPendingAccessedTimestamps();
     statements.clear();
     db.reset();
 
@@ -364,7 +369,9 @@ std::pair<bool, uint64_t> OfflineDatabase::putInternal(const Resource& resource,
 
 std::optional<std::pair<Response, uint64_t>> OfflineDatabase::getResource(const Resource& resource) {
     // Update accessed timestamp used for LRU eviction.
-    if (!readOnly) {
+    if (!readOnly && accessedTimestampsDeferred) {
+        recordResourceAccess(cacheKey(resource));
+    } else if (!readOnly) {
         try {
             mapbox::sqlite::Query accessedQuery{getStatement("UPDATE resources SET accessed = ?1 WHERE url = ?2")};
             accessedQuery.bind(1, util::now());
@@ -516,7 +523,9 @@ bool OfflineDatabase::putResource(const Resource& resource,
 
 std::optional<std::pair<Response, uint64_t>> OfflineDatabase::getTile(const Resource::TileData& tile) {
     // Update accessed timestamp used for LRU eviction.
-    if (!readOnly) {
+    if (!readOnly && accessedTimestampsDeferred) {
+        recordTileAccess(tile);
+    } else if (!readOnly) {
         try {
             // clang-format off
             mapbox::sqlite::Query accessedQuery{ getStatement(
@@ -756,6 +765,7 @@ std::exception_ptr OfflineDatabase::invalidateAmbientCache() try {
 
 std::exception_ptr OfflineDatabase::clearAmbientCache() try {
     checkFlags();
+    dropPendingAccessedTimestamps();
 
     // clang-format off
     mapbox::sqlite::Query tileQuery{ getStatement(
@@ -1262,6 +1272,8 @@ T OfflineDatabase::getPragma(const char* sql) {
 // saves us from calling VACUUM or keeping a running total, which can be costly.
 bool OfflineDatabase::evict(uint64_t neededFreeSize, DatabaseSizeChangeStats& stats) {
     checkFlags();
+    // The least recently used entries must be chosen from up-to-date timestamps.
+    writePendingAccessedTimestamps();
     uint64_t ambientCacheSize = (initAmbientCacheSize() == nullptr) ? *currentAmbientCacheSize
                                                                     : maximumAmbientCacheSize;
     uint64_t newAmbientCacheSize = ambientCacheSize + neededFreeSize + stats.pageSize();
@@ -1493,11 +1505,98 @@ std::exception_ptr OfflineDatabase::resetDatabase() try {
 void OfflineDatabase::reopenDatabaseReadOnly(bool readOnly_) {
     if (readOnly == readOnly_) return;
     try {
+        flushAccessedTimestamps();
         cleanup();
         readOnly = readOnly_;
         initialize();
     } catch (...) {
         handleError("reopen database read-only");
+    }
+}
+
+void OfflineDatabase::setAccessedTimestampsDeferred(bool deferred) {
+    if (accessedTimestampsDeferred == deferred) return;
+    if (!deferred) {
+        flushAccessedTimestamps();
+    }
+    accessedTimestampsDeferred = deferred;
+}
+
+void OfflineDatabase::recordResourceAccess(const std::string& url) {
+    pendingResourceAccesses[url] = util::now();
+    if (pendingResourceAccesses.size() + pendingTileAccesses.size() >= maxPendingAccessedTimestamps) {
+        flushAccessedTimestamps();
+    }
+}
+
+void OfflineDatabase::recordTileAccess(const Resource::TileData& tile) {
+    pendingTileAccesses[TileKey{tile.urlTemplate, tile.pixelRatio, tile.x, tile.y, tile.z}] = util::now();
+    if (pendingResourceAccesses.size() + pendingTileAccesses.size() >= maxPendingAccessedTimestamps) {
+        flushAccessedTimestamps();
+    }
+}
+
+void OfflineDatabase::dropPendingAccessedTimestamps() {
+    pendingResourceAccesses.clear();
+    pendingTileAccesses.clear();
+}
+
+void OfflineDatabase::flushAccessedTimestamps() {
+    if (!hasPendingAccessedTimestamps()) return;
+    if (readOnly || !db) {
+        dropPendingAccessedTimestamps();
+        return;
+    }
+    try {
+        mapbox::sqlite::Transaction transaction(*db);
+        writePendingAccessedTimestamps();
+        transaction.commit();
+    } catch (const mapbox::sqlite::Exception& ex) {
+        dropPendingAccessedTimestamps();
+        handleError(ex, "update timestamps");
+    } catch (...) {
+        dropPendingAccessedTimestamps();
+        handleError("update timestamps");
+    }
+}
+
+void OfflineDatabase::writePendingAccessedTimestamps() {
+    if (!hasPendingAccessedTimestamps()) return;
+    // Taken out first: an error below must not leave them to be written again (nor recurse through handleError).
+    const auto resources = std::exchange(pendingResourceAccesses, {});
+    const auto tiles = std::exchange(pendingTileAccesses, {});
+    if (readOnly) return;
+    try {
+        for (const auto& [url, accessed] : resources) {
+            mapbox::sqlite::Query query{getStatement("UPDATE resources SET accessed = ?1 WHERE url = ?2")};
+            query.bind(1, accessed);
+            query.bind(2, url);
+            query.run();
+        }
+        for (const auto& [key, accessed] : tiles) {
+            // clang-format off
+            mapbox::sqlite::Query query{ getStatement(
+                "UPDATE tiles "
+                "SET accessed       = ?1 "
+                "WHERE url_template = ?2 "
+                "  AND pixel_ratio  = ?3 "
+                "  AND x            = ?4 "
+                "  AND y            = ?5 "
+                "  AND z            = ?6 ") };
+            // clang-format on
+            query.bind(1, accessed);
+            query.bind(2, std::get<0>(key));
+            query.bind(3, std::get<1>(key));
+            query.bind(4, std::get<2>(key));
+            query.bind(5, std::get<3>(key));
+            query.bind(6, std::get<4>(key));
+            query.run();
+        }
+    } catch (const mapbox::sqlite::Exception& ex) {
+        if (ex.code == mapbox::sqlite::ResultCode::NotADB || ex.code == mapbox::sqlite::ResultCode::Corrupt) {
+            throw;
+        }
+        Log::Warning(Event::Database, static_cast<int>(ex.code), std::string("Can't update timestamp: ") + ex.what());
     }
 }
 
