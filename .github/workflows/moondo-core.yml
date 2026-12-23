@@ -43,13 +43,14 @@ jobs:
           .github/scripts/install-linux-deps
           sudo apt-get install -y ccache
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
           key: moondo-core-ccache-${{ matrix.renderer }}-${{ github.sha }}
           restore-keys: moondo-core-ccache-${{ matrix.renderer }}-
 
       - name: Build
+        id: build
         run: |
           ccache --max-size=2G
           cmake --preset linux-${{ matrix.renderer }} \
@@ -58,18 +59,27 @@ jobs:
           cmake --build build-linux-${{ matrix.renderer }} --target mbgl-test-runner mbgl-render-test-runner
           ccache --show-stats
 
+      # Saved even when a test fails below, so that the next run only recompiles what changed.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.build.outcome != 'skipped'
+        with:
+          path: ~/.cache/ccache
+          key: moondo-core-ccache-${{ matrix.renderer }}-${{ github.sha }}
+
       - name: C++ tests
         # Same as linux-ci: the Vulkan unit tests are not required to pass on Mesa's software renderer.
         continue-on-error: ${{ matrix.renderer == 'vulkan' }}
         run: xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-test-runner
 
       - name: C++ tests (Moondo changes)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-test-runner \
             --gtest_filter='CollisionIndex.*:OfflineDatabase.*:ShaderCache.*:Map.RendersWithShaderCache:Map.AddLayer:TileProjector.*:Transform.*'
 
       - name: Render tests
         id: render_test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-render-test-runner --manifestPath=metrics/linux-${{ matrix.renderer }}.json
 
       - name: Upload render test result

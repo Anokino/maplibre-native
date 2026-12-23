@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <system_error>
@@ -27,6 +28,13 @@ std::mutex& directoryMutex() {
 std::string& directory() {
     static std::string path;
     return path;
+}
+
+// The background scheduler, held while the cache is enabled: Scheduler::GetBackground only keeps a weak reference,
+// and a thread pool that goes away drops the writes still queued. Leaked on purpose: never destroyed at exit.
+std::shared_ptr<Scheduler>& writer() {
+    static auto* scheduler = new std::shared_ptr<Scheduler>();
+    return *scheduler;
 }
 
 std::atomic<bool>& enabled() {
@@ -72,9 +80,22 @@ void ShaderCache::setDirectory(std::string path) {
             trim(path);
         }
     }
-    std::scoped_lock lock(directoryMutex());
-    enabled() = !path.empty();
-    directory() = std::move(path);
+    std::shared_ptr<Scheduler> previousWriter;
+    {
+        std::scoped_lock lock(directoryMutex());
+        enabled() = !path.empty();
+        if (path.empty()) {
+            previousWriter = std::move(writer());
+            writer().reset();
+        } else if (!writer()) {
+            writer() = Scheduler::GetBackground();
+        }
+        directory() = std::move(path);
+    }
+    if (previousWriter) {
+        // Writes queued for the directory just left finish (they are dropped by `store` now that it is disabled).
+        previousWriter->waitForEmpty();
+    }
 }
 
 std::string ShaderCache::getDirectory() {
@@ -170,8 +191,15 @@ void ShaderCache::storeAsync(std::string name, std::string data) {
     if (!isEnabled() || data.empty()) {
         return;
     }
-    Scheduler::GetBackground()->schedule(
-        [name = std::move(name), data = std::move(data)]() { ShaderCache::store(name, data); });
+    std::shared_ptr<Scheduler> scheduler;
+    {
+        std::scoped_lock lock(directoryMutex());
+        scheduler = writer();
+    }
+    if (!scheduler) {
+        return;
+    }
+    scheduler->schedule([name = std::move(name), data = std::move(data)]() { ShaderCache::store(name, data); });
 }
 
 void ShaderCache::remove(const std::string& name) {
