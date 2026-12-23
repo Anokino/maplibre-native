@@ -28,6 +28,7 @@
 #include <glslang/Public/ShaderLang.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <optional>
 #include <string_view>
@@ -229,7 +230,15 @@ void Context::initPipelineCache() {
     std::optional<std::string> data = gfx::ShaderCache::load(pipelineCacheName);
     if (data && (data->size() < pipelineCacheHeaderSize || readU32(*data, 0) < pipelineCacheHeaderSize ||
                  readU32(*data, 0) > data->size() || readU32(*data, 4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)) {
-        Log::Info(Event::Render, "Vulkan pipeline cache unreadable, ignored");
+        std::string header;
+        for (std::size_t offset = 0; offset + 4 <= std::min(data->size(), pipelineCacheHeaderSize); offset += 4) {
+            char word[10];
+            std::snprintf(word, sizeof(word), " %08x", readU32(*data, offset));
+            header += word;
+        }
+        Log::Info(
+            Event::Render,
+            "Vulkan pipeline cache unreadable, ignored (" + std::to_string(data->size()) + " bytes:" + header + ")");
         gfx::ShaderCache::remove(pipelineCacheName);
         data.reset();
     }

@@ -54,6 +54,8 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <algorithm>
+#include <cstring>
 #include <thread>
 #include <mutex>
 #include <set>
@@ -893,6 +895,20 @@ TEST(Map, RendersWithShaderCache) {
 #if MLN_RENDER_BACKEND_VULKAN
             // SPIR-V of each program, and the pipeline cache written when the context is destroyed.
             EXPECT_GE(countEntries(), 2u);
+            // The pipeline cache starts with a VkPipelineCacheHeaderVersionOne.
+            std::size_t pipelineCaches = 0;
+            for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+                const auto name = entry.path().filename().string();
+                if (name.rfind("vulkan-pipelines-", 0) != 0 || name.find(".tmp-") != std::string::npos) continue;
+                ++pipelineCaches;
+                const std::string data = util::read_file(entry.path().string());
+                uint32_t words[2] = {0, 0};
+                std::memcpy(words, data.data(), std::min(data.size(), sizeof(words)));
+                EXPECT_GE(data.size(), 32u) << name;
+                EXPECT_EQ(32u, words[0]) << name << ", " << data.size() << " bytes";
+                EXPECT_EQ(1u, words[1]) << name << ", " << data.size() << " bytes";
+            }
+            EXPECT_EQ(1u, pipelineCaches);
 #endif
         }
     }
