@@ -2,4 +2,4 @@
 
 Dépôt Maven : `https://raw.githubusercontent.com/Anokino/maplibre-native/maven/`
 
-Dernière version : `2026.11.2-globe-moondo.7` (branche `moondo/2026.11.2-globe`, commit `d01bb3fba942ce31dc4056d1a2008d9d9154aff5`).
+Dernière version : `2026.11.2-globe-moondo.9` (branche `moondo/2026.11.2-globe`, commit `7cea53780a3ed706641b322bbf5fe5fb91c80966`).
