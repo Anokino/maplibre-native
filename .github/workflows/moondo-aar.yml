@@ -7,6 +7,11 @@ name: moondo-aar
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publier l'AAR dans la branche maven (sinon : compilation et tests seulement)"
+        type: boolean
+        default: false
   push:
     branches:
       - "moondo/**"
@@ -65,7 +70,9 @@ jobs:
       - name: Build and publish (Vulkan, Release, arm64-v8a + x86_64)
         run: ./gradlew "-Pmaplibre.abis=arm64-v8a x86_64" :MapLibreAndroid:publishVulkanReleasePublications -PpublicationRepositoryUrl="file://$PWD/build/maven-repository"
 
+      # Publié seulement par un push sur moondo/** (après les tests et la compilation), ou à la demande.
       - name: Push to the maven branch
+        if: github.event_name == 'push' || inputs.publish
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

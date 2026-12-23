@@ -1,0 +1,80 @@
+# Moondo : tests du cœur (C++) de nos correctifs, sous Linux (OpenGL et Vulkan, rendu par Mesa).
+# Plus léger que linux-ci (pas de clang-tidy, de CodeQL ni de couverture) : seulement la compilation, les tests
+# unitaires et les tests de rendu. Le fork est public : ces minutes ne sont pas décomptées.
+name: moondo-core
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "moondo/**"
+      - "l9/**"
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moondo-core-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EGL_PLATFORM: surfaceless
+  # As linux-ci: Mesa 26's gfxstream ICD leaks a pthread key per vkCreateInstance.
+  VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [opengl, vulkan]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          .github/scripts/install-linux-deps
+          sudo apt-get install -y ccache
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: moondo-core-ccache-${{ matrix.renderer }}-${{ github.sha }}
+          restore-keys: moondo-core-ccache-${{ matrix.renderer }}-
+
+      - name: Build
+        run: |
+          ccache --max-size=2G
+          cmake --preset linux-${{ matrix.renderer }} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-linux-${{ matrix.renderer }} --target mbgl-test-runner mbgl-render-test-runner
+          ccache --show-stats
+
+      - name: C++ tests
+        # Same as linux-ci: the Vulkan unit tests are not required to pass on Mesa's software renderer.
+        continue-on-error: ${{ matrix.renderer == 'vulkan' }}
+        run: xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-test-runner
+
+      - name: C++ tests (Moondo changes)
+        run: |
+          xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-test-runner \
+            --gtest_filter='CollisionIndex.*:OfflineDatabase.*:ShaderCache.*:TileProjector.*:Transform.*'
+
+      - name: Render tests
+        id: render_test
+        run: xvfb-run -a build-linux-${{ matrix.renderer }}/mbgl-render-test-runner --manifestPath=metrics/linux-${{ matrix.renderer }}.json
+
+      - name: Upload render test result
+        if: always() && steps.render_test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-test-result-${{ matrix.renderer }}
+          path: metrics/linux-${{ matrix.renderer }}.html
