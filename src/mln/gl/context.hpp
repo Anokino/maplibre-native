@@ -18,6 +18,10 @@
 #include <mln/util/noncopyable.hpp>
 
 #include <mln/gl/fence.hpp>
+
+#include <optional>
+#include <string>
+#include <utility>
 #include <mln/gl/buffer_allocator.hpp>
 #include <mln/gfx/texture2d.hpp>
 #include <mln/gl/uniform_buffer_gl.hpp>
@@ -73,6 +77,13 @@ public:
 
     UniqueShader createShader(ShaderType type, const std::initializer_list<const char*>& sources);
     UniqueProgram createProgram(ShaderID vertexShader, ShaderID fragmentShader, const char* location0AttribName);
+    /// A program from a binary saved by `getProgramBinary` (gfx::ShaderCache), or nothing if the driver rejects it
+    /// (another driver version, corrupt data).
+    std::optional<UniqueProgram> createProgramFromBinary(uint32_t format, const std::string& binary);
+    /// The linked program's binary and its format, or nothing if the driver does not provide one.
+    std::optional<std::pair<uint32_t, std::string>> getProgramBinary(ProgramID);
+    /// Whether the driver supports at least one program binary format.
+    bool supportsProgramBinaries();
     void verifyProgramLinkage(ProgramID);
     void linkProgram(ProgramID);
     UniqueTexture createUniqueTexture(const Size& size, gfx::TexturePixelType format, gfx::TextureChannelDataType type);
@@ -187,6 +198,7 @@ public:
 private:
     RendererBackend& backend;
     bool cleanupOnDestruction = true;
+    std::optional<bool> programBinarySupport;
 
     std::unique_ptr<extension::Debugging> debugging;
     std::shared_ptr<gl::Fence> frameInFlightFence;

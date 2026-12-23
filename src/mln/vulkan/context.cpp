@@ -1,6 +1,7 @@
 #include <mln/vulkan/context.hpp>
 
 #include <mln/gfx/projection_variant.hpp>
+#include <mln/gfx/shader_cache.hpp>
 #include <mln/gfx/shader_registry.hpp>
 #include <mln/renderer/globe_tile_mesh.hpp>
 #include <mln/renderer/paint_parameters.hpp>
@@ -28,6 +29,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace mln {
@@ -77,6 +80,7 @@ Context::Context(RendererBackend& backend_)
     }
 
     initFrameResources();
+    initPipelineCache();
 }
 
 Context::~Context() noexcept {
@@ -186,6 +190,101 @@ void Context::destroyResources() {
     clipping.vertexBuffer.reset();
     globeClipping.meshes.clear();
     globeClipping.shader.reset();
+
+    pendingPresent.reset();
+    savePipelineCache(false);
+}
+
+namespace {
+
+// VkPipelineCacheHeaderVersionOne, read by hand: the driver rejects a cache from another device or driver
+// version, but some drivers have crashed on one, so it is checked first.
+constexpr std::size_t pipelineCacheHeaderSize = 16 + VK_UUID_SIZE;
+
+uint32_t readU32(const std::string& data, std::size_t offset) {
+    uint32_t value = 0;
+    std::memcpy(&value, data.data() + offset, sizeof(value));
+    return value;
+}
+
+// How long without a new pipeline before the cache is written back: compilation comes in bursts (startup, a new
+// layer, a style change).
+constexpr auto pipelineCacheSaveDelay = std::chrono::seconds(3);
+
+} // namespace
+
+void Context::initPipelineCache() {
+    const auto& device = backend.getDevice();
+    const auto& dispatcher = backend.getDispatcher();
+    const auto properties = backend.getPhysicalDevice().getProperties(dispatcher);
+    const std::string_view uuid(reinterpret_cast<const char*>(properties.pipelineCacheUUID.data()), VK_UUID_SIZE);
+    pipelineCacheName = gfx::ShaderCache::key("vulkan-pipelines",
+                                              {std::to_string(properties.vendorID),
+                                               std::to_string(properties.deviceID),
+                                               std::to_string(properties.driverVersion),
+                                               uuid});
+
+    std::optional<std::string> data = gfx::ShaderCache::load(pipelineCacheName);
+    if (data) {
+        const bool usable = data->size() >= pipelineCacheHeaderSize && readU32(*data, 0) >= pipelineCacheHeaderSize &&
+                            readU32(*data, 4) == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                            readU32(*data, 8) == properties.vendorID && readU32(*data, 12) == properties.deviceID &&
+                            std::memcmp(data->data() + 16, uuid.data(), VK_UUID_SIZE) == 0;
+        if (!usable) {
+            Log::Info(Event::Render, "Vulkan pipeline cache from another device or driver, ignored");
+            gfx::ShaderCache::remove(pipelineCacheName);
+            data.reset();
+        }
+    }
+
+    if (data) {
+        try {
+            const auto info =
+                vk::PipelineCacheCreateInfo().setInitialDataSize(data->size()).setPInitialData(data->data());
+            pipelineCache = device->createPipelineCacheUnique(info, nullptr, dispatcher);
+            Log::Info(Event::Render, "Vulkan pipeline cache read (" + std::to_string(data->size()) + " bytes)");
+        } catch (const std::exception& e) {
+            Log::Warning(Event::Render, std::string("Vulkan pipeline cache rejected: ") + e.what());
+            gfx::ShaderCache::remove(pipelineCacheName);
+        }
+    }
+
+    if (!pipelineCache) {
+        try {
+            pipelineCache = device->createPipelineCacheUnique(vk::PipelineCacheCreateInfo(), nullptr, dispatcher);
+        } catch (const std::exception& e) {
+            // Pipelines are then compiled without a cache, as before.
+            Log::Warning(Event::Render, std::string("No Vulkan pipeline cache: ") + e.what());
+        }
+    }
+    if (pipelineCache) {
+        backend.setDebugName(pipelineCache.get(), "PipelineCache");
+    }
+}
+
+void Context::onPipelineCreated() {
+    pipelineCacheDirty = true;
+    lastPipelineCreation = std::chrono::steady_clock::now();
+}
+
+void Context::savePipelineCache(bool async) {
+    if (!pipelineCacheDirty || !pipelineCache || !gfx::ShaderCache::isEnabled()) {
+        return;
+    }
+    pipelineCacheDirty = false;
+    try {
+        const auto& device = backend.getDevice();
+        const auto& dispatcher = backend.getDispatcher();
+        const std::vector<uint8_t> bytes = device->getPipelineCacheData(pipelineCache.get(), dispatcher);
+        std::string data(bytes.begin(), bytes.end());
+        if (async) {
+            gfx::ShaderCache::storeAsync(pipelineCacheName, std::move(data));
+        } else {
+            gfx::ShaderCache::store(pipelineCacheName, data);
+        }
+    } catch (const std::exception& e) {
+        Log::Warning(Event::Render, std::string("Can't read the Vulkan pipeline cache: ") + e.what());
+    }
 }
 
 void Context::enqueueDeletion(DeletionTask&& function) {
@@ -323,6 +422,10 @@ void Context::beginFrame() {
     auto& renderableResource = backend.getDefaultRenderable().getResource<SurfaceRenderableResource>();
     const auto& platformSurface = renderableResource.getPlatformSurface();
 
+    // A frame held back is presented before the next image is acquired: the swapchain only guarantees one acquired
+    // image at a time, and a swapchain update would invalidate it.
+    presentPending();
+
     pollSurfaceUpdate();
 
     // a lost surface may have been destroyed by a failed recreation
@@ -433,27 +536,63 @@ void Context::submitFrame() {
     // present rendered frame
     if (platformSurface) {
         const auto acquiredImage = renderableResource.getAcquiredImageIndex();
-        const auto presentInfo = vk::PresentInfoKHR()
-                                     .setSwapchains(renderableResource.getSwapchain().get())
-                                     .setWaitSemaphores(renderableResource.getPresentSemaphore())
-                                     .setImageIndices(acquiredImage);
-
-        try {
-            const auto& presentQueue = backend.getPresentQueue();
-            const vk::Result presentResult = presentQueue.presentKHR(presentInfo, dispatcher);
-            if (presentResult == vk::Result::eSuboptimalKHR) {
-                requestSurfaceUpdate();
-            }
-        } catch (const vk::OutOfDateKHRError& e) {
-            requestSurfaceUpdate(false);
-        } catch (const vk::SurfaceLostKHRError&) {
-            // the frame was submitted, recreate the surface before the next one
-            surfaceLost = true;
-            requestSurfaceUpdate(false);
+        if (presentDeferred) {
+            pendingPresent = PendingPresent{acquiredImage, renderableResource.getPresentSemaphore()};
+        } else {
+            present(acquiredImage, renderableResource.getPresentSemaphore());
         }
     }
 
     backend.endFrameCapture();
+
+    if (pipelineCacheDirty && std::chrono::steady_clock::now() - lastPipelineCreation > pipelineCacheSaveDelay) {
+        savePipelineCache(true);
+    }
+}
+
+void Context::present(uint32_t imageIndex, vk::Semaphore waitSemaphore) {
+    const auto& dispatcher = backend.getDispatcher();
+    auto& renderableResource = backend.getDefaultRenderable().getResource<SurfaceRenderableResource>();
+    if (!renderableResource.getPlatformSurface() || !renderableResource.getSwapchain()) {
+        return;
+    }
+    const auto presentInfo = vk::PresentInfoKHR()
+                                 .setSwapchains(renderableResource.getSwapchain().get())
+                                 .setWaitSemaphores(waitSemaphore)
+                                 .setImageIndices(imageIndex);
+
+    try {
+        const auto& presentQueue = backend.getPresentQueue();
+        const vk::Result presentResult = presentQueue.presentKHR(presentInfo, dispatcher);
+        if (presentResult == vk::Result::eSuboptimalKHR) {
+            requestSurfaceUpdate();
+        }
+    } catch (const vk::OutOfDateKHRError& e) {
+        requestSurfaceUpdate(false);
+    } catch (const vk::SurfaceLostKHRError&) {
+        // the frame was submitted, recreate the surface before the next one
+        surfaceLost = true;
+        requestSurfaceUpdate(false);
+    }
+}
+
+void Context::setPresentDeferred(bool deferred) {
+    MBGL_VERIFY_THREAD(tid);
+    presentDeferred = deferred;
+    if (!deferred) {
+        presentPending();
+    }
+}
+
+bool Context::presentPending() {
+    MBGL_VERIFY_THREAD(tid);
+    if (!pendingPresent) {
+        return false;
+    }
+    const auto held = *pendingPresent;
+    pendingPresent.reset();
+    present(held.imageIndex, held.waitSemaphore);
+    return true;
 }
 
 std::unique_ptr<gfx::CommandEncoder> Context::createCommandEncoder() {

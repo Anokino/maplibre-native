@@ -534,6 +534,21 @@ public class MapView extends FrameLayout implements NativeMapView.ViewCallback {
     return mapRenderer.renderedPixelsForLatLngs(latLngs, pixels, camera);
   }
 
+  /**
+   * Moondo: while views drawn over the map move with it (markers animated from
+   * {@link #getRenderedPixelsForLatLngs}), presents each map frame one vsync later, together with the views the UI
+   * thread draws for it, so that they stay exactly on the map (Mapbox's MAP_SYNCHRONIZED mode). Adds one vsync of
+   * latency to the map: turn it off once the views stop moving. Vulkan SurfaceView renderer only (no effect
+   * elsewhere).
+   */
+  @UiThread
+  public void setPresentationSynchronized(boolean enabled) {
+    if (destroyed || mapRenderer == null) {
+      return;
+    }
+    mapRenderer.setPresentationSynchronized(enabled);
+  }
+
   @Override
   public boolean onTouchEvent(MotionEvent event) {
     if (!isGestureDetectorInitialized()) {

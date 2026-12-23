@@ -1,5 +1,8 @@
 #pragma once
 
+#include <chrono>
+#include <string>
+
 #include <mln/gfx/draw_mode.hpp>
 #include <mln/gfx/depth_mode.hpp>
 #include <mln/gfx/stencil_mode.hpp>
@@ -169,6 +172,25 @@ public:
 
     void requestSurfaceUpdate(bool useDelay = true);
 
+    /// The driver's cache of compiled pipelines. Pipelines created again (a new shader program for the same
+    /// shaders, a recreated render pass) come out of it instead of being compiled again, and it is kept on disk
+    /// between launches when `gfx::ShaderCache` has a directory.
+    const vk::PipelineCache& getPipelineCache() const { return pipelineCache.get(); }
+    /// To call after compiling a pipeline: the cache is written back once compiling has settled.
+    void onPipelineCreated();
+
+    /// Holds each frame's presentation until `presentPending()` (or the next frame), instead of presenting it as
+    /// soon as it is submitted. Views drawn over the map by the platform's UI reach the screen a vsync after the map
+    /// frame they belong to; presenting the map one vsync later shows both together (Mapbox's MAP_SYNCHRONIZED
+    /// mode). Turning it off presents the frame held, if any.
+    void setPresentDeferred(bool deferred);
+    bool isPresentDeferred() const { return presentDeferred; }
+    bool hasPendingPresent() const { return pendingPresent.has_value(); }
+    /// Presents the frame held back; false if there was none.
+    bool presentPending();
+    /// Forgets the frame held back, when its swapchain is about to be destroyed.
+    void discardPendingPresent() { pendingPresent.reset(); }
+
 private:
     struct FrameResources {
         vk::UniqueCommandBuffer commandBuffer;
@@ -196,6 +218,12 @@ private:
     void pollSurfaceUpdate();
     void updateSurface();
 
+    void present(uint32_t imageIndex, vk::Semaphore waitSemaphore);
+
+    void initPipelineCache();
+    /// Writes the pipeline cache to disk if pipelines were compiled since it was read or last written.
+    void savePipelineCache(bool async);
+
 private:
     RendererBackend& backend;
 
@@ -210,6 +238,18 @@ private:
     vk::UniqueDescriptorSetLayout drawableImageDescriptorSetLayout;
     vk::UniquePipelineLayout generalPipelineLayout;
     vk::UniquePipelineLayout pushConstantPipelineLayout;
+
+    bool presentDeferred = false;
+    struct PendingPresent {
+        uint32_t imageIndex;
+        vk::Semaphore waitSemaphore;
+    };
+    std::optional<PendingPresent> pendingPresent;
+
+    vk::UniquePipelineCache pipelineCache;
+    std::string pipelineCacheName;
+    bool pipelineCacheDirty = false;
+    std::chrono::steady_clock::time_point lastPipelineCreation;
 
     uint8_t frameResourceIndex = 0;
     std::vector<FrameResources> frameResources;

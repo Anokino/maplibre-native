@@ -1,6 +1,7 @@
 #include <mln/shaders/vulkan/shader_program.hpp>
 
 #include <mln/gfx/render_pass.hpp>
+#include <mln/gfx/shader_cache.hpp>
 #include <mln/vulkan/context.hpp>
 #include <mln/vulkan/renderer_backend.hpp>
 #include <mln/vulkan/renderable_resource.hpp>
@@ -12,6 +13,7 @@
 #include <mln/util/logging.hpp>
 
 #include <cstring>
+#include <string_view>
 #include <utility>
 #include <algorithm>
 
@@ -24,6 +26,45 @@ using namespace std::string_literals;
 namespace mln {
 
 namespace vulkan {
+
+namespace {
+
+// Everything besides the sources that the SPIR-V depends on: part of its cache key.
+#ifndef NDEBUG
+constexpr std::string_view spirvCompilerOptions = "glslang vk1.0 spv1.0 glsl450 optimize-size debug-info validate";
+#else
+constexpr std::string_view spirvCompilerOptions = "glslang vk1.0 spv1.0 glsl450 optimize-size strip-debug-info";
+#endif
+
+constexpr uint32_t spirvMagic = 0x07230203;
+
+// A cache entry: the vertex module's length in words, then both modules.
+std::string packSpirv(const std::vector<uint32_t>& vertex, const std::vector<uint32_t>& fragment) {
+    const auto vertexWords = static_cast<uint32_t>(vertex.size());
+    std::string data(sizeof(uint32_t) * (1 + vertex.size() + fragment.size()), '\0');
+    std::memcpy(data.data(), &vertexWords, sizeof(uint32_t));
+    std::memcpy(data.data() + sizeof(uint32_t), vertex.data(), vertex.size() * sizeof(uint32_t));
+    std::memcpy(
+        data.data() + sizeof(uint32_t) * (1 + vertex.size()), fragment.data(), fragment.size() * sizeof(uint32_t));
+    return data;
+}
+
+bool unpackSpirv(const std::string& data, std::vector<uint32_t>& vertex, std::vector<uint32_t>& fragment) {
+    if (data.size() % sizeof(uint32_t) != 0 || data.size() < 3 * sizeof(uint32_t)) return false;
+    const std::size_t totalWords = data.size() / sizeof(uint32_t) - 1;
+    uint32_t vertexWords = 0;
+    std::memcpy(&vertexWords, data.data(), sizeof(uint32_t));
+    // Each module holds at least its five-word header.
+    if (vertexWords < 5 || vertexWords + 5 > totalWords) return false;
+    vertex.resize(vertexWords);
+    fragment.resize(totalWords - vertexWords);
+    std::memcpy(vertex.data(), data.data() + sizeof(uint32_t), vertex.size() * sizeof(uint32_t));
+    std::memcpy(
+        fragment.data(), data.data() + sizeof(uint32_t) * (1 + vertex.size()), fragment.size() * sizeof(uint32_t));
+    return vertex.front() == spirvMagic && fragment.front() == spirvMagic;
+}
+
+} // namespace
 
 ShaderProgram::ShaderProgram(shaders::BuiltIn shaderID,
                              const std::string& name,
@@ -93,7 +134,7 @@ ShaderProgram::ShaderProgram(shaders::BuiltIn shaderID,
         options.disableOptimizer = false;
         options.optimizeSize = true;
 
-#ifndef _NDEBUG
+#ifndef NDEBUG
         options.generateDebugInfo = true;
         options.validate = true;
 #else
@@ -106,16 +147,39 @@ ShaderProgram::ShaderProgram(shaders::BuiltIn shaderID,
         return spirv;
     };
 
-    const auto& vertexSpirv = compileGlsl(
-        EShLanguage::EShLangVertex,
-        vertex,
-        shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::Vulkan>::vertex);
-    const auto& fragmentSpirv = compileGlsl(
-        EShLanguage::EShLangFragment,
-        fragment,
-        shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::Vulkan>::fragment);
+    const char* vertexPrelude = shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::Vulkan>::vertex;
+    const char* fragmentPrelude =
+        shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::Vulkan>::fragment;
 
-    if (vertexSpirv.empty() || fragmentSpirv.empty()) return;
+    // SPIR-V compiled at a previous launch: glslang takes most of the time it takes to create a program.
+    const std::string spirvCacheName =
+        gfx::ShaderCache::isEnabled()
+            ? gfx::ShaderCache::key(
+                  "spirv",
+                  {spirvCompilerOptions, shaderName, defineStr, vertexPrelude, vertex, fragmentPrelude, fragment})
+            : std::string();
+    std::vector<uint32_t> vertexSpirv;
+    std::vector<uint32_t> fragmentSpirv;
+    if (!spirvCacheName.empty()) {
+        if (const auto cached = gfx::ShaderCache::load(spirvCacheName)) {
+            if (!unpackSpirv(*cached, vertexSpirv, fragmentSpirv)) {
+                gfx::ShaderCache::remove(spirvCacheName);
+                vertexSpirv.clear();
+                fragmentSpirv.clear();
+            }
+        }
+    }
+
+    if (vertexSpirv.empty() || fragmentSpirv.empty()) {
+        vertexSpirv = compileGlsl(EShLanguage::EShLangVertex, vertex, vertexPrelude);
+        fragmentSpirv = compileGlsl(EShLanguage::EShLangFragment, fragment, fragmentPrelude);
+
+        if (vertexSpirv.empty() || fragmentSpirv.empty()) return;
+
+        if (!spirvCacheName.empty()) {
+            gfx::ShaderCache::storeAsync(spirvCacheName, packSpirv(vertexSpirv, fragmentSpirv));
+        }
+    }
 
     const auto& device = backend.getDevice();
     const auto& dispatcher = backend.getDispatcher();
@@ -245,7 +309,10 @@ const vk::UniquePipeline& ShaderProgram::getPipeline(const PipelineInfo& pipelin
                                         .setLayout(pipelineLayout.get())
                                         .setRenderPass(pipelineInfo.renderPass);
 
-    pipeline = std::move(device->createGraphicsPipelineUnique(nullptr, pipelineCreateInfo, nullptr, dispatcher).value);
+    pipeline = std::move(
+        device->createGraphicsPipelineUnique(context.getPipelineCache(), pipelineCreateInfo, nullptr, dispatcher)
+            .value);
+    context.onPipelineCreated();
     backend.setDebugName(pipeline.get(), shaderName + "_pipeline");
 
     return pipeline;

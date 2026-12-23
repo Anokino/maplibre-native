@@ -13,4 +13,9 @@ public class VulkanSurfaceViewMapRenderer extends SurfaceViewMapRenderer {
     this.surfaceView.setRenderer(this);
   }
 
+  @Override
+  public void setPresentationSynchronized(boolean enabled) {
+    ((MapLibreVulkanSurfaceView) surfaceView).setPresentationSynchronized(enabled);
+  }
+
 }

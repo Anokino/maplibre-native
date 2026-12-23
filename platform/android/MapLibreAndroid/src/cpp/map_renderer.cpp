@@ -1,6 +1,7 @@
 #include "map_renderer.hpp"
 
 #include <mln/gfx/backend_scope.hpp>
+#include <mln/gfx/shader_cache.hpp>
 #include <mln/renderer/renderer.hpp>
 #include <mln/util/instrumentation.hpp>
 #include <mln/util/logging.hpp>
@@ -16,6 +17,10 @@
 #include "attach_env.hpp"
 #include "android_renderer_backend.hpp"
 #include "map_renderer_runnable.hpp"
+
+#if MLN_RENDER_BACKEND_VULKAN
+#include <mln/vulkan/context.hpp>
+#endif
 
 #if MLN_RENDER_BACKEND_OPENGL
 #include <sys/system_properties.h>
@@ -437,6 +442,57 @@ jni::jlong MapRenderer::renderedPixelsForLatLngs(JNIEnv& env,
     return static_cast<jni::jlong>(frame);
 }
 
+#if MLN_RENDER_BACKEND_VULKAN
+namespace {
+vulkan::Context* vulkanContext(AndroidRendererBackend* backend) {
+    if (!backend) return nullptr;
+    return &backend->getImpl().getContext<vulkan::Context>();
+}
+} // namespace
+#endif
+
+void MapRenderer::setPresentDeferred(JNIEnv&, jboolean deferred) {
+#if MLN_RENDER_BACKEND_VULKAN
+    try {
+        if (auto* context = vulkanContext(backend.get())) {
+            gfx::BackendScope backendGuard{backend->getImpl()};
+            context->setPresentDeferred(deferred);
+        }
+    } catch (const std::exception& exception) {
+        Log::Error(Event::Android, std::string("MapRenderer::setPresentDeferred failed: ") + exception.what());
+    }
+#else
+    (void)deferred;
+#endif
+}
+
+jboolean MapRenderer::hasPendingPresent(JNIEnv&) {
+#if MLN_RENDER_BACKEND_VULKAN
+    if (auto* context = vulkanContext(backend.get())) {
+        return context->hasPendingPresent();
+    }
+#endif
+    return false;
+}
+
+jboolean MapRenderer::presentPending(JNIEnv&) {
+#if MLN_RENDER_BACKEND_VULKAN
+    try {
+        if (auto* context = vulkanContext(backend.get())) {
+            gfx::BackendScope backendGuard{backend->getImpl()};
+            return context->presentPending();
+        }
+    } catch (const std::exception& exception) {
+        Log::Error(Event::Android, std::string("MapRenderer::presentPending failed: ") + exception.what());
+    }
+#endif
+    return false;
+}
+
+void MapRenderer::setShaderCacheDirectory(jni::JNIEnv& env, const jni::Class<MapRenderer>&, const jni::String& path) {
+    gfx::ShaderCache::setDirectory(path ? jni::Make<std::string>(env, path) : std::string());
+}
+
 // Static methods //
 
 void MapRenderer::registerNative(jni::JNIEnv& env) {
@@ -459,7 +515,16 @@ void MapRenderer::registerNative(jni::JNIEnv& env) {
         METHOD(&MapRenderer::onSurfaceChanged, "nativeOnSurfaceChanged"),
         METHOD(&MapRenderer::onSurfaceDestroyed, "nativeOnSurfaceDestroyed"),
         METHOD(&MapRenderer::setSwapBehaviorFlush, "nativeSetSwapBehaviorFlush"),
-        METHOD(&MapRenderer::renderedPixelsForLatLngs, "nativeRenderedPixelsForLatLngs"));
+        METHOD(&MapRenderer::renderedPixelsForLatLngs, "nativeRenderedPixelsForLatLngs"),
+        METHOD(&MapRenderer::setPresentDeferred, "nativeSetPresentDeferred"),
+        METHOD(&MapRenderer::hasPendingPresent, "nativeHasPendingPresent"),
+        METHOD(&MapRenderer::presentPending, "nativePresentPending"));
+
+    jni::RegisterNatives(
+        env,
+        *javaClass,
+        jni::MakeNativeMethod<decltype(&MapRenderer::setShaderCacheDirectory), &MapRenderer::setShaderCacheDirectory>(
+            "nativeSetShaderCacheDirectory"));
 }
 
 MapRenderer& MapRenderer::getNativePeer(JNIEnv& env, const jni::Object<MapRenderer>& jObject) {

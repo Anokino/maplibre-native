@@ -5,6 +5,8 @@ import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 
+import java.io.File;
+
 import androidx.annotation.CallSuper;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -75,12 +77,55 @@ public abstract class MapRenderer implements MapRendererScheduler {
 
   public MapRenderer(@NonNull Context context, String localIdeographFontFamily) {
     float pixelRatio = context.getResources().getDisplayMetrics().density;
+    initShaderCache(context);
 
     // Initialize native peer
     nativeInitialize(this, pixelRatio, localIdeographFontFamily);
   }
 
   public abstract View getView();
+
+  private static boolean shaderCacheInitialized;
+
+  /**
+   * Moondo: compiled shaders (and the Vulkan pipeline cache) are kept in the app's cache directory from one launch
+   * to the next, unless {@link #setShaderCacheDirectory} was called first.
+   */
+  private static synchronized void initShaderCache(@NonNull Context context) {
+    if (shaderCacheInitialized) {
+      return;
+    }
+    shaderCacheInitialized = true;
+    try {
+      File dir = new File(context.getCacheDir(), "maplibre-shaders");
+      nativeSetShaderCacheDirectory(dir.getAbsolutePath());
+    } catch (Throwable error) {
+      // Without a cache, shaders are compiled at each launch, as before.
+      Logger.e(TAG, "Shader cache unavailable: " + error.getMessage());
+    }
+  }
+
+  /**
+   * Moondo: sets the directory where compiled shaders are kept between launches (created if needed), or disables
+   * the cache with null. Call it before the first map is created to replace the default directory
+   * ({@code cacheDir/maplibre-shaders}).
+   */
+  public static synchronized void setShaderCacheDirectory(@Nullable String path) {
+    shaderCacheInitialized = true;
+    nativeSetShaderCacheDirectory(path);
+  }
+
+  /**
+   * Moondo: presents each map frame at the vsync after it was drawn instead of right away, so that views drawn
+   * over the map by the UI thread for that frame (which reach the screen a vsync later) appear together with it.
+   * Only meant while such views move with the map: it adds one vsync of latency to the map. Supported by the
+   * Vulkan SurfaceView renderer; does nothing elsewhere.
+   *
+   * @param enabled true to synchronize the map with the views drawn over it
+   */
+  public void setPresentationSynchronized(boolean enabled) {
+    // Implemented by the renderers that support it.
+  }
 
   public void onStart() {
     // Implement if needed
@@ -150,6 +195,21 @@ public abstract class MapRenderer implements MapRendererScheduler {
     nativeSetSwapBehaviorFlush(flush);
   }
 
+  /** Moondo: render thread. Holds (or stops holding) the presentation of the frames drawn. */
+  public void setPresentDeferred(boolean deferred) {
+    nativeSetPresentDeferred(deferred);
+  }
+
+  /** Moondo: render thread. Whether a frame drawn is held back, waiting for {@link #presentPending}. */
+  public boolean hasPendingPresent() {
+    return nativeHasPendingPresent();
+  }
+
+  /** Moondo: render thread. Presents the frame held back; false if there was none. */
+  public boolean presentPending() {
+    return nativePresentPending();
+  }
+
   /**
    * May be called from any thread.
    * <p>
@@ -202,6 +262,14 @@ public abstract class MapRenderer implements MapRendererScheduler {
   private native void nativeRender();
 
   private native void nativeSetSwapBehaviorFlush(boolean flush);
+
+  private native void nativeSetPresentDeferred(boolean deferred);
+
+  private native boolean nativeHasPendingPresent();
+
+  private native boolean nativePresentPending();
+
+  private static native void nativeSetShaderCacheDirectory(String path);
 
   private long timeElapsed;
 

@@ -170,6 +170,7 @@ endif()
 
 list(APPEND INCLUDE_FILES
     ${PROJECT_SOURCE_DIR}/include/mln/gfx/context.hpp
+    ${PROJECT_SOURCE_DIR}/include/mln/gfx/shader_cache.hpp
     ${PROJECT_SOURCE_DIR}/include/mln/gfx/drawable.hpp
     ${PROJECT_SOURCE_DIR}/include/mln/gfx/drawable_data.hpp
     ${PROJECT_SOURCE_DIR}/include/mln/gfx/drawable_impl.hpp
@@ -192,6 +193,7 @@ list(APPEND INCLUDE_FILES
 )
 list(APPEND SRC_FILES
     ${PROJECT_SOURCE_DIR}/src/mln/gfx/context.cpp
+    ${PROJECT_SOURCE_DIR}/src/mln/gfx/shader_cache.cpp
     ${PROJECT_SOURCE_DIR}/src/mln/gfx/drawable.cpp
     ${PROJECT_SOURCE_DIR}/src/mln/gfx/drawable_builder.cpp
     ${PROJECT_SOURCE_DIR}/src/mln/gfx/drawable_builder_impl.hpp

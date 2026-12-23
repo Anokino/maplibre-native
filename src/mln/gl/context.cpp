@@ -1,5 +1,6 @@
 #include <mln/gl/context.hpp>
 
+#include <mln/gfx/shader_cache.hpp>
 #include <mln/gfx/shader_registry.hpp>
 #include <mln/gl/command_encoder.hpp>
 #include <mln/gl/defines.hpp>
@@ -275,9 +276,61 @@ UniqueProgram Context::createProgram(ShaderID vertexShader, ShaderID fragmentSha
     // AttributeLocations::getFirstAttribName.
     MBGL_CHECK_ERROR(glBindAttribLocation(result, 0, location0AttribName));
 
+    if (gfx::ShaderCache::isEnabled() && supportsProgramBinaries()) {
+        // Some drivers only keep the binary of a program linked with this hint.
+        MBGL_CHECK_ERROR(glProgramParameteri(result, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE));
+    }
+
     linkProgram(result);
 
     return result;
+}
+
+bool Context::supportsProgramBinaries() {
+    if (!programBinarySupport) {
+        GLint formats = 0;
+        MBGL_CHECK_ERROR(glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats));
+        programBinarySupport = formats > 0;
+    }
+    return *programBinarySupport;
+}
+
+std::optional<UniqueProgram> Context::createProgramFromBinary(uint32_t format, const std::string& binary) {
+    MLN_TRACE_FUNC();
+
+    UniqueProgram result{MBGL_CHECK_ERROR(glCreateProgram()), {this}};
+    // Not checked: an unsupported format raises GL_INVALID_ENUM, which only means the binary is not usable.
+    glProgramBinary(result, format, binary.data(), static_cast<GLsizei>(binary.size()));
+    while (glGetError() != GL_NO_ERROR) {
+    }
+
+    GLint status = GL_FALSE;
+    MBGL_CHECK_ERROR(glGetProgramiv(result, GL_LINK_STATUS, &status));
+    if (status != GL_TRUE) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<std::pair<uint32_t, std::string>> Context::getProgramBinary(ProgramID program_) {
+    MLN_TRACE_FUNC();
+
+    GLint length = 0;
+    MBGL_CHECK_ERROR(glGetProgramiv(program_, GL_PROGRAM_BINARY_LENGTH, &length));
+    if (length <= 0) {
+        return std::nullopt;
+    }
+    std::string binary(static_cast<std::size_t>(length), '\0');
+    GLsizei written = 0;
+    GLenum format = 0;
+    glGetProgramBinary(program_, length, &written, &format, binary.data());
+    if (glGetError() != GL_NO_ERROR || written <= 0) {
+        while (glGetError() != GL_NO_ERROR) {
+        }
+        return std::nullopt;
+    }
+    binary.resize(static_cast<std::size_t>(written));
+    return std::make_pair(static_cast<uint32_t>(format), std::move(binary));
 }
 
 void Context::linkProgram(ProgramID program_) {

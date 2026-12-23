@@ -1,5 +1,7 @@
 #include <mln/shaders/gl/shader_program_gl.hpp>
 
+#include <mln/gfx/shader_cache.hpp>
+#include <mln/gl/context.hpp>
 #include <mln/gl/defines.hpp>
 #include <mln/gl/types.hpp>
 #include <mln/gl/vertex_attribute_gl.hpp>
@@ -8,6 +10,8 @@
 #include <mln/shaders/shader_manifest.hpp>
 
 #include <cstring>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace mln {
@@ -122,25 +126,73 @@ std::shared_ptr<ShaderProgramGL> ShaderProgramGL::create(
         context.getObserver().onPreCompileShader(
             programParameters.getProgramType(), gfx::Backend::Type::OpenGL, additionalDefines);
 
-        // throws on compile error
-        auto vertProg = context.createShader(
-            ShaderType::Vertex,
-            std::initializer_list<const char*>{
-                "#version 300 es\n",
-                programParameters.getDefinesString().c_str(),
-                additionalDefines.c_str(),
-                shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::OpenGL>::vertex,
-                vertexSource.c_str()});
-        auto fragProg = context.createShader(
-            ShaderType::Fragment,
-            {"#version 300 es\n",
-             programParameters.getDefinesString().c_str(),
-             additionalDefines.c_str(),
-             shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::OpenGL>::fragment,
-             fragmentSource.c_str()});
-        // The shader info names view string literals or std::strings, so data() is null-terminated.
-        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-        auto program = context.createProgram(vertProg, fragProg, firstAttribName.data());
+        const std::string& defines = programParameters.getDefinesString();
+        const char* vertexPrelude =
+            shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::OpenGL>::vertex;
+        const char* fragmentPrelude =
+            shaders::ShaderSource<shaders::BuiltIn::Prelude, gfx::Backend::Type::OpenGL>::fragment;
+
+        const auto compileAndLink = [&]() {
+            // throws on compile error
+            auto vertProg = context.createShader(ShaderType::Vertex,
+                                                 std::initializer_list<const char*>{"#version 300 es\n",
+                                                                                    defines.c_str(),
+                                                                                    additionalDefines.c_str(),
+                                                                                    vertexPrelude,
+                                                                                    vertexSource.c_str()});
+            auto fragProg = context.createShader(ShaderType::Fragment,
+                                                 {"#version 300 es\n",
+                                                  defines.c_str(),
+                                                  additionalDefines.c_str(),
+                                                  fragmentPrelude,
+                                                  fragmentSource.c_str()});
+            // The shader info names view string literals or std::strings, so data() is null-terminated.
+            // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+            return context.createProgram(vertProg, fragProg, firstAttribName.data());
+        };
+
+        // The program binary linked at a previous launch (gfx::ShaderCache), for this driver only: the key covers the
+        // renderer and version strings. Android already keeps one through EGL's blob cache, other platforms do not.
+        std::string cacheName;
+        std::optional<UniqueProgram> cached;
+        if (gfx::ShaderCache::isEnabled() && context.supportsProgramBinaries()) {
+            const auto glString = [](GLenum name) -> std::string {
+                const auto* value = MBGL_CHECK_ERROR(glGetString(name));
+                return value ? reinterpret_cast<const char*>(value) : "";
+            };
+            cacheName = gfx::ShaderCache::key("gl",
+                                              {glString(GL_VENDOR),
+                                               glString(GL_RENDERER),
+                                               glString(GL_VERSION),
+                                               firstAttribName,
+                                               defines,
+                                               additionalDefines,
+                                               vertexPrelude,
+                                               vertexSource,
+                                               fragmentPrelude,
+                                               fragmentSource});
+            if (const auto entry = gfx::ShaderCache::load(cacheName)) {
+                uint32_t format = 0;
+                if (entry->size() > sizeof(format)) {
+                    std::memcpy(&format, entry->data(), sizeof(format));
+                    cached = context.createProgramFromBinary(format, entry->substr(sizeof(format)));
+                }
+                if (!cached) {
+                    gfx::ShaderCache::remove(cacheName);
+                }
+            }
+        }
+
+        auto program = cached ? std::move(*cached) : compileAndLink();
+
+        if (!cached && !cacheName.empty()) {
+            if (auto binary = context.getProgramBinary(program)) {
+                std::string entry(sizeof(uint32_t), '\0');
+                std::memcpy(entry.data(), &binary->first, sizeof(uint32_t));
+                entry += binary->second;
+                gfx::ShaderCache::storeAsync(std::move(cacheName), std::move(entry));
+            }
+        }
 
         context.getObserver().onPostCompileShader(
             programParameters.getProgramType(), gfx::Backend::Type::OpenGL, additionalDefines);

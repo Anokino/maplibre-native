@@ -147,6 +147,15 @@ private:
 
     void setSwapBehaviorFlush(JNIEnv&, jboolean flush);
 
+    // Moondo: presentation of the map frames held until the next vsync (Vulkan only), see
+    // vulkan::Context::setPresentDeferred. Render thread.
+    void setPresentDeferred(JNIEnv&, jboolean deferred);
+    jboolean hasPendingPresent(JNIEnv&);
+    jboolean presentPending(JNIEnv&);
+
+    // Moondo: directory of the compiled shader cache (gfx::ShaderCache), null or empty to disable it.
+    static void setShaderCacheDirectory(jni::JNIEnv&, const jni::Class<MapRenderer>&, const jni::String& path);
+
 private:
     jni::WeakReference<jni::Object<MapRenderer>, jni::EnvAttachingDeleter> javaPeer;
 

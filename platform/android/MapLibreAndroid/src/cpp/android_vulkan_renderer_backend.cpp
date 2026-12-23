@@ -57,6 +57,10 @@ AndroidVulkanRendererBackend::~AndroidVulkanRendererBackend() = default;
 
 bool AndroidVulkanRendererBackend::createSurface(ANativeWindow* window_) {
     window = window_;
+    if (context) {
+        // A frame held back for synchronized presentation belongs to the swapchain destroyed below.
+        static_cast<vulkan::Context&>(*context).discardPendingPresent();
+    }
 
     auto& resource = getResource<AndroidVulkanRenderableResource>();
     if (resource.getPlatformSurface()) {
@@ -71,6 +75,9 @@ bool AndroidVulkanRendererBackend::createSurface(ANativeWindow* window_) {
 
 void AndroidVulkanRendererBackend::destroySurface() {
     window = nullptr;
+    if (context) {
+        static_cast<vulkan::Context&>(*context).discardPendingPresent();
+    }
     getResource<AndroidVulkanRenderableResource>().destroyResources();
 }
 

@@ -9,6 +9,7 @@
 
 #include <mln/gfx/backend_scope.hpp>
 #include <mln/gfx/headless_frontend.hpp>
+#include <mln/gfx/shader_cache.hpp>
 #include <mln/gfx/shader_registry.hpp>
 #include <mln/layermanager/layer_manager.hpp>
 #include <mln/map/map_options.hpp>
@@ -51,6 +52,9 @@
 #include <mln/util/timer.hpp>
 
 #include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <thread>
 #include <mutex>
 #include <set>
 
@@ -854,6 +858,46 @@ TEST(Map, TEST_REQUIRES_SERVER(StyleNotFound)) {
     // Should also not retry if the response has cache headers.
     test.map.getStyle().loadURL("http://127.0.0.1:3000/style-fail-once-404-cache");
     test.runLoop.run();
+}
+
+TEST(Map, RendersWithShaderCache) {
+    const auto dir = (std::filesystem::temp_directory_path() / "mbgl-map-shader-cache").string();
+    std::filesystem::remove_all(dir);
+    gfx::ShaderCache::setDirectory(dir);
+    const auto countEntries = [&dir] {
+        std::size_t count = 0;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (entry.path().filename().string().find(".tmp-") == std::string::npos) ++count;
+        }
+        return count;
+    };
+
+    // The first map compiles its programs and stores them, the second one reads them back: same picture.
+    for (int pass = 0; pass < 2; ++pass) {
+        {
+            MapTest<> test;
+            test.map.getStyle().loadJSON(util::read_file("test/fixtures/api/empty.json"));
+            auto layer = std::make_unique<BackgroundLayer>("background");
+            layer->setBackgroundColor({{1, 0, 0, 1}});
+            test.map.getStyle().addLayer(std::move(layer));
+            test::checkImage("test/fixtures/map/add_layer", test.frontend.render(test.map).image);
+        }
+        if (pass == 0) {
+            // Entries are written on a background thread.
+            for (int i = 0; i < 100 && countEntries() == 0; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+#if MLN_RENDER_BACKEND_VULKAN
+            // SPIR-V of each program, and the pipeline cache written when the context is destroyed.
+            EXPECT_GE(countEntries(), 2u);
+#endif
+        }
+    }
+
+    gfx::ShaderCache::setDirectory({});
+    std::filesystem::remove_all(dir);
 }
 
 TEST(Map, AddLayer) {
